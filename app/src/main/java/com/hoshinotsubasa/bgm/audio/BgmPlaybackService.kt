@@ -3,9 +3,10 @@ package com.hoshinotsubasa.bgm.audio
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.Uri
-import android.os.Build
-import android.os.IBinder
+import android.os.*
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -42,20 +43,33 @@ class BgmPlaybackService : Service() {
         }
     }
 
-    private var player: ExoPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var exoPlayer: ExoPlayer? = null
+    private var legacyPlayer: MediaPlayer? = null
+    private var useLegacy = false
     private var currentTrackPath: String? = null
     private var currentScene: GameScene? = null
     private var currentSceneVolume = 1.0f
+    private var isLoopingCurrent = true
     private val seqIdx = mutableMapOf<GameScene, Int>()
     private val fixedRnd = mutableMapOf<GameScene, String>()
 
-    private val listener = object : Player.Listener {
+    private val ticker = object : Runnable {
+        override fun run() {
+            publishLiveMetrics()
+            if (exoPlayer != null || legacyPlayer != null) mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private val exoListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            publishLiveMetrics()
             if (playbackState == Player.STATE_ENDED) {
                 BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.STOPPED, lastError = null) }
                 currentTrackPath = null; stopFgAndSelf()
             }
         }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { publishLiveMetrics() }
         override fun onPlayerError(error: PlaybackException) {
             BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "${error.errorCodeName}: ${error.message ?: "再生失敗"}") }
             currentTrackPath = null; stopFgAndSelf()
@@ -69,6 +83,7 @@ class BgmPlaybackService : Service() {
         if (action == ACTION_STOP) { resetState(); stopFgAndSelf(); return START_NOT_STICKY }
         startAsFg("BGM準備中")
         val settings = BgmSettingsStore.ensureLoaded(applicationContext)
+        useLegacy = AppPreferences.isUseLegacyMediaPlayer(applicationContext)
         when (action) {
             ACTION_PLAY_PREVIEW -> {
                 val track = settings.tracks.firstOrNull { it.id == intent.getStringExtra(EXTRA_TRACK_ID) }
@@ -78,35 +93,53 @@ class BgmPlaybackService : Service() {
                 val scene = GameScene.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_SCENE_NAME) }
                 if (scene == null) { resetState(); stopFgAndSelf() } else handleScene(scene, settings)
             }
-            ACTION_PAUSE -> player?.takeIf { it.isPlaying }?.let { it.pause(); BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.PAUSED) }; refreshNotif() } ?: if (player == null) stopFgAndSelf() else Unit
-            ACTION_RESUME -> player?.let { applyAudio(it, settings); it.play(); BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.PLAYING) }; refreshNotif() } ?: stopFgAndSelf()
-            ACTION_APPLY_SETTINGS -> player?.let { applyAudio(it, settings); refreshNotif() } ?: stopFgAndSelf()
+            ACTION_PAUSE -> {
+                if (useLegacy) legacyPlayer?.takeIf { it.isPlaying }?.pause() else exoPlayer?.takeIf { it.isPlaying }?.pause()
+                if (exoPlayer == null && legacyPlayer == null) stopFgAndSelf() else {
+                    BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.PAUSED) }; publishLiveMetrics(); refreshNotif()
+                }
+            }
+            ACTION_RESUME -> {
+                val active = if (useLegacy) legacyPlayer != null else exoPlayer != null
+                if (!active) stopFgAndSelf() else {
+                    applyVolumeAndAttrs(settings)
+                    if (useLegacy) legacyPlayer?.start() else exoPlayer?.play()
+                    BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.PLAYING) }; publishLiveMetrics(); refreshNotif()
+                }
+            }
+            ACTION_APPLY_SETTINGS -> {
+                if (exoPlayer == null && legacyPlayer == null) stopFgAndSelf() else {
+                    applyVolumeAndAttrs(settings); publishLiveMetrics(); refreshNotif()
+                }
+            }
             else -> stopFgAndSelf()
         }
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() { releasePlayer(); super.onDestroy() }
+    override fun onDestroy() { releasePlayers(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun handleScene(scene: GameScene, settings: BgmAppSettings) {
         val prev = currentScene; if (prev != null && prev != scene) fixedRnd.remove(prev)
         currentScene = scene
         val cfg = settings.effectiveConfigFor(scene)
-        if (cfg.behavior == SceneBehavior.KEEP) { if (player == null) stopFgAndSelf() else refreshNotif(); return }
+        if (cfg.behavior == SceneBehavior.KEEP) { if (exoPlayer == null && legacyPlayer == null) stopFgAndSelf() else refreshNotif(); return }
         if (cfg.behavior == SceneBehavior.STOP) { resetState(); stopFgAndSelf(); return }
         val tracks = cfg.trackIds.mapNotNull { id -> settings.tracks.firstOrNull { it.id == id && File(it.filePath).exists() } }
         if (tracks.isEmpty()) { resetState(); stopFgAndSelf(); return }
         val loop = cfg.repeatMode == RepeatMode.LOOP
-        val p = player; val active = currentTrackPath
+        val active = currentTrackPath
+        val hasPlayer = if (useLegacy) legacyPlayer != null else exoPlayer != null
         val sameIdx = if (active != null) tracks.indexOfFirst { it.filePath == active } else -1
-        if (loop && p != null && sameIdx >= 0 && (p.isPlaying || BgmStateHolder.state.value.status == BgmPlaybackStatus.PAUSED)) {
-            currentSceneVolume = cfg.volume; seqIdx[scene] = sameIdx + 1
+        if (loop && hasPlayer && sameIdx >= 0) {
+            currentSceneVolume = cfg.volume; isLoopingCurrent = true; seqIdx[scene] = sameIdx + 1
             if (cfg.playbackMode == PlaybackMode.RANDOM_FIXED) fixedRnd[scene] = tracks[sameIdx].id
-            p.repeatMode = Player.REPEAT_MODE_ONE; applyAudio(p, settings)
+            if (useLegacy) legacyPlayer?.isLooping = true else exoPlayer?.repeatMode = Player.REPEAT_MODE_ONE
+            applyVolumeAndAttrs(settings)
             val tr = tracks[sameIdx]
             BgmStateHolder.update { it.copy(currentTrackId = tr.id, currentTrackTitle = tr.title, currentScene = scene, isPreview = false, isLooping = true, lastError = null) }
-            refreshNotif(); return
+            publishLiveMetrics(); refreshNotif(); return
         }
         val chosen = when (cfg.playbackMode) {
             PlaybackMode.SEQUENTIAL -> { val i = (seqIdx[scene] ?: 0) % tracks.size; seqIdx[scene] = i + 1; tracks[i] }
@@ -118,34 +151,125 @@ class BgmPlaybackService : Service() {
 
     private fun playTrack(track: BgmTrack, loop: Boolean, sceneVol: Float, settings: BgmAppSettings, scene: GameScene?, preview: Boolean) {
         val file = File(track.filePath)
-        if (!file.exists()) { BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "ファイルなし: ${track.fileName}") }; stopFgAndSelf(); return }
-        val p = player ?: ExoPlayer.Builder(applicationContext).build().also { it.addListener(listener); player = it }
-        currentTrackPath = track.filePath; currentSceneVolume = sceneVol
-        applyAudio(p, settings)
-        p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file))); p.prepare(); p.play()
-        BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.PLAYING, currentTrackId = track.id, currentTrackTitle = track.title, currentScene = scene, isPreview = preview, isLooping = loop, lastError = null) }
+        if (!file.exists() || file.length() <= 0L) {
+            BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "ファイル不正(size=${file.length()}): ${track.fileName}") }
+            stopFgAndSelf(); return
+        }
+        currentTrackPath = track.filePath; currentSceneVolume = sceneVol; isLoopingCurrent = loop
+        val vol = (settings.masterVolume * sceneVol).coerceIn(0f, 1f)
+        if (useLegacy) {
+            releaseExo()
+            releaseLegacy()
+            val mp = MediaPlayer()
+            try {
+                mp.setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                mp.setDataSource(file.absolutePath)
+                mp.isLooping = loop
+                mp.setVolume(vol, vol)
+                mp.setOnPreparedListener { if (legacyPlayer === it) { it.start(); publishLiveMetrics() } }
+                mp.setOnCompletionListener { if (legacyPlayer === it && !loop) { BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.STOPPED) }; currentTrackPath = null; stopFgAndSelf() } }
+                mp.setOnErrorListener { m, what, extra -> if (legacyPlayer === m) { BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.ERROR, lastError = "MediaPlayer($what,$extra)") }; stopFgAndSelf() }; true }
+                mp.prepareAsync()
+                legacyPlayer = mp
+            } catch (e: Exception) {
+                mp.release()
+                BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "${e.javaClass.simpleName}: ${e.message}") }
+                stopFgAndSelf(); return
+            }
+        } else {
+            releaseLegacy()
+            val p = exoPlayer ?: ExoPlayer.Builder(applicationContext).build().also {
+                it.setWakeMode(C.WAKE_MODE_LOCAL)
+                it.addListener(exoListener)
+                exoPlayer = it
+            }
+            applyVolumeAndAttrs(settings)
+            p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            p.prepare()
+            p.play()
+        }
+
+        BgmStateHolder.update {
+            it.copy(
+                status = BgmPlaybackStatus.PLAYING,
+                currentTrackId = track.id,
+                currentTrackTitle = track.title,
+                currentScene = scene,
+                isPreview = preview,
+                isLooping = loop,
+                fileSizeBytes = file.length(),
+                engineName = if (useLegacy) "MediaPlayer" else "Media3",
+                lastError = null
+            )
+        }
+        mainHandler.removeCallbacks(ticker)
+        mainHandler.post(ticker)
         refreshNotif()
     }
 
-    private fun applyAudio(p: ExoPlayer, settings: BgmAppSettings) {
-        val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
-        p.setAudioAttributes(attrs, settings.audioFocusMode == AudioFocusMode.STANDARD)
+    private fun applyVolumeAndAttrs(settings: BgmAppSettings) {
         val vol = (settings.masterVolume * currentSceneVolume).coerceIn(0f, 1f)
-        p.volume = vol
+        if (useLegacy) {
+            legacyPlayer?.setVolume(vol, vol)
+        } else {
+            exoPlayer?.let { p ->
+                val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+                p.setAudioAttributes(attrs, settings.audioFocusMode == AudioFocusMode.STANDARD)
+                p.volume = vol
+            }
+        }
         BgmStateHolder.update { it.copy(effectiveVolume = vol, audioFocusMode = settings.audioFocusMode) }
     }
 
+    private fun publishLiveMetrics() {
+        val am = getSystemService(AudioManager::class.java)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val volText = "$curVol/$maxVol"
+        if (useLegacy) {
+            val mp = legacyPlayer
+            val playing = try { mp?.isPlaying == true } catch (_: Exception) { false }
+            val pos = try { mp?.currentPosition?.toLong() ?: 0L } catch (_: Exception) { 0L }
+            val dur = try { mp?.duration?.toLong() ?: 0L } catch (_: Exception) { 0L }
+            BgmStateHolder.update { it.copy(playerStateText = if (mp != null) "LEGACY" else "NONE", isActuallyPlaying = playing, positionMs = pos, durationMs = dur, deviceVolumeText = volText, engineName = "MediaPlayer") }
+        } else {
+            val p = exoPlayer
+            val st = when (p?.playbackState) {
+                Player.STATE_IDLE -> "IDLE"
+                Player.STATE_BUFFERING -> "BUFFERING"
+                Player.STATE_READY -> "READY"
+                Player.STATE_ENDED -> "ENDED"
+                else -> "NONE"
+            }
+            BgmStateHolder.update {
+                it.copy(
+                    playerStateText = st,
+                    isActuallyPlaying = p?.isPlaying == true,
+                    positionMs = p?.currentPosition ?: 0L,
+                    durationMs = (p?.duration ?: 0L).coerceAtLeast(0L),
+                    deviceVolumeText = volText,
+                    engineName = "Media3"
+                )
+            }
+        }
+    }
+
     private fun resetState() {
-        releasePlayer(); currentTrackPath = null; currentScene = null
-        BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.STOPPED, currentTrackId = null, currentTrackTitle = "なし", currentScene = null, isPreview = false) }
+        releasePlayers(); currentTrackPath = null; currentScene = null
+        BgmStateHolder.update {
+            it.copy(status = BgmPlaybackStatus.STOPPED, currentTrackId = null, currentTrackTitle = "なし", currentScene = null, isPreview = false, isActuallyPlaying = false, playerStateText = "STOPPED", positionMs = 0L, durationMs = 0L)
+        }
     }
 
-    private fun releasePlayer() {
-        player?.let { try { it.removeListener(listener); it.stop(); it.release() } catch (_: Exception) {} }
-        player = null
-    }
-
+    private fun releasePlayers() { mainHandler.removeCallbacks(ticker); releaseExo(); releaseLegacy() }
+    private fun releaseExo() { exoPlayer?.let { try { it.removeListener(exoListener); it.stop(); it.release() } catch (_: Exception) {} }; exoPlayer = null }
+    private fun releaseLegacy() { legacyPlayer?.let { try { if (it.isPlaying) it.stop(); it.release() } catch (_: Exception) {} }; legacyPlayer = null }
     private fun stopFgAndSelf() { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE); stopSelf() }
     private fun startAsFg(text: String) {
         val t = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
