@@ -1,0 +1,694 @@
+name: Setup Stage 0
+
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: '既存の14ファイルを上書きする（通常はオフのまま）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check existing files to prevent accidental overwrite
+        env:
+          ALLOW_OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          set -euo pipefail
+          FILES=(
+            "gradle/libs.versions.toml"
+            "settings.gradle.kts"
+            "build.gradle.kts"
+            "gradle.properties"
+            "app/proguard-rules.pro"
+            "app/build.gradle.kts"
+            "app/src/main/AndroidManifest.xml"
+            "app/src/main/res/drawable/ic_launcher.xml"
+            "app/src/main/res/values/strings.xml"
+            "app/src/main/res/values/themes.xml"
+            "app/src/main/java/com/hoshinotsubasa/bgm/diagnostics/DeviceInfoCollector.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/ui/theme/Theme.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/MainActivity.kt"
+          )
+
+          if [ "${ALLOW_OVERWRITE}" != "true" ]; then
+            EXISTING=()
+            for f in "${FILES[@]}"; do
+              if [ -e "$f" ]; then
+                EXISTING+=("$f")
+              fi
+            done
+            if [ "${#EXISTING[@]}" -gt 0 ]; then
+              echo "::error::既存ファイルが見つかったため、誤上書き防止のため停止しました。"
+              printf '既存ファイル: %s\n' "${EXISTING[@]}"
+              exit 1
+            fi
+          fi
+          echo "事前チェック完了：書き込み可能です。"
+
+      - name: Create 14 Stage 0 files
+        run: |
+          set -euo pipefail
+          mkdir -p \
+            gradle \
+            app/src/main/res/drawable \
+            app/src/main/res/values \
+            app/src/main/java/com/hoshinotsubasa/bgm/diagnostics \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/theme
+
+          cat <<'__STAGE0_FILE__' > gradle/libs.versions.toml
+          [versions]
+          agp = "9.3.1"
+          kotlin = "2.4.21"
+          coreKtx = "1.19.1"
+          lifecycle = "2.11.1"
+          activityCompose = "1.13.0"
+          composeBom = "2026.09.00"
+
+          [libraries]
+          androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+          androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
+          androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+          androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+          androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+          androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+          androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+          androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+
+          [plugins]
+          android-application = { id = "com.android.application", version.ref = "agp" }
+          kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google {
+                      content {
+                          includeGroupByRegex("com\\.android.*")
+                          includeGroupByRegex("com\\.google.*")
+                          includeGroupByRegex("androidx.*")
+                      }
+                  }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "HoshinoBgmSwitcher"
+          include(":app")
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > build.gradle.kts
+          plugins {
+              alias(libs.plugins.android.application) apply false
+              alias(libs.plugins.kotlin.compose) apply false
+          }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/proguard-rules.pro
+          # 将来のリリースビルド用最適化ルール（現在は標準設定を使用）
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/build.gradle.kts
+          plugins {
+              alias(libs.plugins.android.application)
+              alias(libs.plugins.kotlin.compose)
+          }
+
+          android {
+              namespace = "com.hoshinotsubasa.bgm"
+              compileSdk = 37
+
+              defaultConfig {
+                  applicationId = "com.hoshinotsubasa.bgm"
+                  minSdk = 24
+                  targetSdk = 36
+                  versionCode = 1
+                  versionName = "0.1.0-stage0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(
+                          getDefaultProguardFile("proguard-android-optimize.txt"),
+                          "proguard-rules.pro"
+                      )
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              buildFeatures {
+                  compose = true
+                  buildConfig = true
+              }
+          }
+
+          dependencies {
+              implementation(libs.androidx.core.ktx)
+              implementation(libs.androidx.lifecycle.runtime.ktx)
+              implementation(libs.androidx.activity.compose)
+              implementation(platform(libs.androidx.compose.bom))
+              implementation(libs.androidx.compose.ui)
+              implementation(libs.androidx.compose.ui.graphics)
+              implementation(libs.androidx.compose.ui.tooling.preview)
+              implementation(libs.androidx.compose.material3)
+          }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.HoshinoBgmSwitcher">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+
+          </manifest>
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/res/drawable/ic_launcher.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#1A237E"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#FFD54F"
+                  android:pathData="M54,20 L62,42 L85,42 L67,56 L74,78 L54,65 L34,78 L41,56 L23,42 L46,42 Z" />
+          </vector>
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">星の翼 BGM自動切替</string>
+          </resources>
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/res/values/themes.xml
+          <resources>
+              <style name="Theme.HoshinoBgmSwitcher" parent="android:Theme.Material.Light.NoActionBar" />
+          </resources>
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/java/com/hoshinotsubasa/bgm/diagnostics/DeviceInfoCollector.kt
+          package com.hoshinotsubasa.bgm.diagnostics
+
+          import android.content.Context
+          import android.os.Build
+          import com.hoshinotsubasa.bgm.BuildConfig
+
+          data class DeviceDiagnostics(
+              val appName: String,
+              val applicationId: String,
+              val versionName: String,
+              val versionCode: Int,
+              val manufacturer: String,
+              val model: String,
+              val androidVersion: String,
+              val apiLevel: Int,
+              val screenWidthPx: Int,
+              val screenHeightPx: Int,
+              val densityDpi: Int
+          ) {
+              fun toCopyableReport(): String {
+                  return buildString {
+                      appendLine("=== 星の翼 BGM自動切替 診断情報 ===")
+                      appendLine("アプリ名: $appName")
+                      appendLine("パッケージID: $applicationId")
+                      appendLine("バージョン: $versionName (code=$versionCode)")
+                      appendLine("端末: $manufacturer $model")
+                      appendLine("Android OS: $androidVersion (API $apiLevel)")
+                      appendLine("画面解像度(px): ${screenWidthPx} x $screenHeightPx (${densityDpi}dpi)")
+                      appendLine("現在の開発段階: 第0段階（起動・土台確認）")
+                  }
+              }
+          }
+
+          object DeviceInfoCollector {
+              fun collect(context: Context): DeviceDiagnostics {
+                  val metrics = context.resources.displayMetrics
+                  return DeviceDiagnostics(
+                      appName = "星の翼 BGM自動切替",
+                      applicationId = BuildConfig.APPLICATION_ID,
+                      versionName = BuildConfig.VERSION_NAME,
+                      versionCode = BuildConfig.VERSION_CODE,
+                      manufacturer = Build.MANUFACTURER,
+                      model = Build.MODEL,
+                      androidVersion = Build.VERSION.RELEASE,
+                      apiLevel = Build.VERSION.SDK_INT,
+                      screenWidthPx = metrics.widthPixels,
+                      screenHeightPx = metrics.heightPixels,
+                      densityDpi = metrics.densityDpi
+                  )
+              }
+          }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/java/com/hoshinotsubasa/bgm/ui/theme/Theme.kt
+          package com.hoshinotsubasa.bgm.ui.theme
+
+          import android.os.Build
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.material3.dynamicDarkColorScheme
+          import androidx.compose.material3.dynamicLightColorScheme
+          import androidx.compose.material3.lightColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+
+          private val LightColors = lightColorScheme(
+              primary = Color(0xFF283593),
+              secondary = Color(0xFF00838F),
+              tertiary = Color(0xFFF9A825)
+          )
+
+          private val DarkColors = darkColorScheme(
+              primary = Color(0xFF9FA8DA),
+              secondary = Color(0xFF80DEEA),
+              tertiary = Color(0xFFFFE082)
+          )
+
+          @Composable
+          fun HoshinoBgmTheme(
+              darkTheme: Boolean = isSystemInDarkTheme(),
+              content: @Composable () -> Unit
+          ) {
+              val context = LocalContext.current
+              val colorScheme = when {
+                  Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                      if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                  }
+                  darkTheme -> DarkColors
+                  else -> LightColors
+              }
+
+              MaterialTheme(
+                  colorScheme = colorScheme,
+                  content = content
+              )
+          }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt
+          package com.hoshinotsubasa.bgm.ui
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.HorizontalDivider
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.NavigationBar
+          import androidx.compose.material3.NavigationBarItem
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import com.hoshinotsubasa.bgm.diagnostics.DeviceDiagnostics
+          import com.hoshinotsubasa.bgm.diagnostics.DeviceInfoCollector
+
+          @Composable
+          fun AppRootScreen() {
+              var selectedTab by remember { mutableIntStateOf(0) }
+              val context = LocalContext.current
+              val diagnostics = remember { DeviceInfoCollector.collect(context) }
+
+              Scaffold(
+                  topBar = {
+                      Surface(
+                          color = MaterialTheme.colorScheme.primaryContainer,
+                          modifier = Modifier.fillMaxWidth()
+                      ) {
+                          Column(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(horizontal = 16.dp, vertical = 14.dp)
+                                  .padding(top = 24.dp)
+                          ) {
+                              Text(
+                                  text = "星の翼 BGM自動切替",
+                                  style = MaterialTheme.typography.titleLarge,
+                                  fontWeight = FontWeight.Bold,
+                                  color = MaterialTheme.colorScheme.onPrimaryContainer
+                              )
+                              Text(
+                                  text = "第0段階：アプリ起動・土台確認版",
+                                  style = MaterialTheme.typography.bodySmall,
+                                  color = MaterialTheme.colorScheme.onPrimaryContainer
+                              )
+                          }
+                      }
+                  },
+                  bottomBar = {
+                      NavigationBar {
+                          NavigationBarItem(
+                              selected = selectedTab == 0,
+                              onClick = { selectedTab = 0 },
+                              icon = { Text("♪", style = MaterialTheme.typography.titleMedium) },
+                              label = { Text("ホーム") }
+                          )
+                          NavigationBarItem(
+                              selected = selectedTab == 1,
+                              onClick = { selectedTab = 1 },
+                              icon = { Text("⚙", style = MaterialTheme.typography.titleMedium) },
+                              label = { Text("診断") }
+                          )
+                      }
+                  }
+              ) { innerPadding ->
+                  Column(
+                      modifier = Modifier
+                          .fillMaxSize()
+                          .padding(innerPadding)
+                  ) {
+                      when (selectedTab) {
+                          0 -> HomeScreen()
+                          else -> DiagnosticsScreen(diagnostics = diagnostics)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun HomeScreen() {
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(
+                          containerColor = MaterialTheme.colorScheme.secondaryContainer
+                      )
+                  ) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Text(
+                              text = "アプリは正常に起動しました",
+                              style = MaterialTheme.typography.titleMedium,
+                              fontWeight = FontWeight.Bold
+                          )
+                          Spacer(modifier = Modifier.height(6.dp))
+                          Text(
+                              text = "現在は第0段階（ビルドと起動確認）です。次の段階から「画面取得」と「BGM再生」を順番に追加していきます。",
+                              style = MaterialTheme.typography.bodyMedium
+                          )
+                      }
+                  }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                          Text(
+                              text = "現在のステータス（準備枠）",
+                              style = MaterialTheme.typography.titleMedium,
+                              fontWeight = FontWeight.Bold
+                          )
+                          HorizontalDivider()
+                          StatusRow(label = "自動切替", value = "未実装（第3段階で追加）")
+                          StatusRow(label = "画面取得", value = "未実装（第1段階で追加）")
+                          StatusRow(label = "BGM再生", value = "未実装（第2段階で追加）")
+                          StatusRow(label = "現在の認識場面", value = "待機中")
+                      }
+                  }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(6.dp)
+                      ) {
+                          Text(
+                              text = "今後の開発ロードマップ",
+                              style = MaterialTheme.typography.titleMedium,
+                              fontWeight = FontWeight.Bold
+                          )
+                          HorizontalDivider()
+                          Text("・第0段階：アプリ起動・診断画面（今回）")
+                          Text("・第1段階：星の翼の画面取得（MediaProjection）")
+                          Text("・第2段階：MP3/WAV登録・ゲーム音と同時再生")
+                          Text("・第3段階：まず2場面（ロビー・対戦中）を自動認識")
+                          Text("・第4段階：残り6場面の追加と誤切替防止")
+                          Text("・第5段階：安定化と配布用APK仕上げ")
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun DiagnosticsScreen(diagnostics: DeviceDiagnostics) {
+              val context = LocalContext.current
+              var copiedNotice by remember { mutableStateOf(false) }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(
+                          modifier = Modifier.padding(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                          Text(
+                              text = "端末・アプリ診断情報",
+                              style = MaterialTheme.typography.titleMedium,
+                              fontWeight = FontWeight.Bold
+                          )
+                          HorizontalDivider()
+                          StatusRow(label = "バージョン", value = diagnostics.versionName)
+                          StatusRow(label = "メーカー", value = diagnostics.manufacturer)
+                          StatusRow(label = "機種名", value = diagnostics.model)
+                          StatusRow(label = "Android OS", value = "${diagnostics.androidVersion} (API ${diagnostics.apiLevel})")
+                          StatusRow(
+                              label = "画面解像度",
+                              value = "${diagnostics.screenWidthPx} × ${diagnostics.screenHeightPx} px"
+                          )
+                          StatusRow(label = "画面密度", value = "${diagnostics.densityDpi} dpi")
+                      }
+                  }
+
+                  Button(
+                      onClick = {
+                          val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                          clipboard.setPrimaryClip(
+                              ClipData.newPlainText("診断情報", diagnostics.toCopyableReport())
+                          )
+                          copiedNotice = true
+                      },
+                      modifier = Modifier.fillMaxWidth()
+                  ) {
+                      Text("診断情報をコピーする")
+                  }
+
+                  if (copiedNotice) {
+                      Text(
+                          text = "コピーしました！必要に応じてチャットに貼り付けて共有できます。",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.primary
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          private fun StatusRow(label: String, value: String) {
+              Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Text(
+                      text = label,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                  Text(
+                      text = value,
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.Medium
+                  )
+              }
+          }
+          __STAGE0_FILE__
+
+          cat <<'__STAGE0_FILE__' > app/src/main/java/com/hoshinotsubasa/bgm/MainActivity.kt
+          package com.hoshinotsubasa.bgm
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import com.hoshinotsubasa.bgm.ui.AppRootScreen
+          import com.hoshinotsubasa.bgm.ui.theme.HoshinoBgmTheme
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge()
+                  setContent {
+                      HoshinoBgmTheme {
+                          AppRootScreen()
+                      }
+                  }
+              }
+          }
+          __STAGE0_FILE__
+
+      - name: Verify all 14 files exist and are non-empty
+        run: |
+          set -euo pipefail
+          FILES=(
+            "gradle/libs.versions.toml"
+            "settings.gradle.kts"
+            "build.gradle.kts"
+            "gradle.properties"
+            "app/proguard-rules.pro"
+            "app/build.gradle.kts"
+            "app/src/main/AndroidManifest.xml"
+            "app/src/main/res/drawable/ic_launcher.xml"
+            "app/src/main/res/values/strings.xml"
+            "app/src/main/res/values/themes.xml"
+            "app/src/main/java/com/hoshinotsubasa/bgm/diagnostics/DeviceInfoCollector.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/ui/theme/Theme.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt"
+            "app/src/main/java/com/hoshinotsubasa/bgm/MainActivity.kt"
+          )
+          for f in "${FILES[@]}"; do
+            if [ ! -s "$f" ]; then
+              echo "::error::ファイルが空または未作成です: $f"
+              exit 1
+            fi
+          done
+          echo "全14ファイル（すべて非空）の生成を確認しました。"
+
+      - name: Commit and push only the 14 Stage 0 files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add \
+            gradle/libs.versions.toml \
+            settings.gradle.kts \
+            build.gradle.kts \
+            gradle.properties \
+            app/proguard-rules.pro \
+            app/build.gradle.kts \
+            app/src/main/AndroidManifest.xml \
+            app/src/main/res/drawable/ic_launcher.xml \
+            app/src/main/res/values/strings.xml \
+            app/src/main/res/values/themes.xml \
+            app/src/main/java/com/hoshinotsubasa/bgm/diagnostics/DeviceInfoCollector.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/theme/Theme.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/MainActivity.kt
+
+          if git diff --cached --quiet; then
+            echo "差分なし（すでに同じ14ファイルが保存済みです）。"
+          else
+            git commit -m "Setup Stage 0 Android project files"
+            git push
+          fi
+
+      - name: Write verification summary
+        run: |
+          {
+            echo "## 第0段階 14ファイルの自動生成・保存が完了しました"
+            echo ""
+            echo "保存済みコミット: \`$(git rev-parse --short HEAD)\`"
+            echo ""
+            echo "### 確認済みファイル（14個）"
+            echo "- \`gradle/libs.versions.toml\`"
+            echo "- \`settings.gradle.kts\`"
+            echo "- \`build.gradle.kts\`"
+            echo "- \`gradle.properties\`"
+            echo "- \`app/proguard-rules.pro\`"
+            echo "- \`app/build.gradle.kts\`"
+            echo "- \`app/src/main/AndroidManifest.xml\`"
+            echo "- \`app/src/main/res/drawable/ic_launcher.xml\`"
+            echo "- \`app/src/main/res/values/strings.xml\`"
+            echo "- \`app/src/main/res/values/themes.xml\`"
+            echo "- \`app/src/main/java/com/hoshinotsubasa/bgm/diagnostics/DeviceInfoCollector.kt\`"
+            echo "- \`app/src/main/java/com/hoshinotsubasa/bgm/ui/theme/Theme.kt\`"
+            echo "- \`app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt\`"
+            echo "- \`app/src/main/java/com/hoshinotsubasa/bgm/MainActivity.kt\`"
+            echo ""
+            echo "次の操作：Actions画面から **Build Debug APK** を実行してください。"
+          } >> "$GITHUB_STEP_SUMMARY"
