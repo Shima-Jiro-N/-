@@ -3,6 +3,7 @@ package com.hoshinotsubasa.bgm.diagnostics
 import android.content.Context
 import android.os.Build
 import com.hoshinotsubasa.bgm.BuildConfig
+import com.hoshinotsubasa.bgm.capture.CaptureUiState
 
 data class DeviceDiagnostics(
     val appName: String,
@@ -17,7 +18,7 @@ data class DeviceDiagnostics(
     val screenHeightPx: Int,
     val densityDpi: Int
 ) {
-    fun toCopyableReport(): String {
+    fun toCopyableReport(captureState: CaptureUiState): String {
         return buildString {
             appendLine("=== 星の翼 BGM自動切替 診断情報 ===")
             appendLine("アプリ名: $appName")
@@ -26,7 +27,16 @@ data class DeviceDiagnostics(
             appendLine("端末: $manufacturer $model")
             appendLine("Android OS: $androidVersion (API $apiLevel)")
             appendLine("画面解像度(px): ${screenWidthPx} x $screenHeightPx (${densityDpi}dpi)")
-            appendLine("現在の開発段階: 第0段階（起動・土台確認）")
+            appendLine("現在の開発段階: 第1段階（画面取得検証）")
+            appendLine("--- 画面取得状態 ---")
+            appendLine("状態: ${captureState.status.label}")
+            appendLine("メッセージ: ${captureState.statusMessage}")
+            appendLine("総取得枚数: ${captureState.totalFrames}")
+            appendLine("横画面枚数: ${captureState.landscapeFrames} (非黒: ${captureState.landscapeNonBlackFrames})")
+            appendLine("横画面平均明るさ: ${"%.1f".format(captureState.landscapeAvgLuma)}")
+            if (captureState.lastError != null) {
+                appendLine("エラー: ${captureState.lastError}")
+            }
         }
     }
 }

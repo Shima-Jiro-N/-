@@ -3,7 +3,10 @@ package com.hoshinotsubasa.bgm.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +23,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,17 +37,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hoshinotsubasa.bgm.capture.CaptureStateHolder
+import com.hoshinotsubasa.bgm.capture.CaptureStatus
+import com.hoshinotsubasa.bgm.capture.CaptureUiState
 import com.hoshinotsubasa.bgm.diagnostics.DeviceDiagnostics
 import com.hoshinotsubasa.bgm.diagnostics.DeviceInfoCollector
 
 @Composable
-fun AppRootScreen() {
+fun AppRootScreen(
+    autoLaunchGame: Boolean,
+    onToggleAutoLaunchGame: (Boolean) -> Unit,
+    onStartCapture: () -> Unit,
+    onStopCapture: () -> Unit,
+    onLaunchGame: () -> Unit
+) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val diagnostics = remember { DeviceInfoCollector.collect(context) }
+    val captureState by CaptureStateHolder.state.collectAsState()
 
     Scaffold(
         topBar = {
@@ -62,7 +81,7 @@ fun AppRootScreen() {
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "第0段階：アプリ起動・土台確認版",
+                        text = "第1段階：画面取得（MediaProjection）検証版",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -92,15 +111,35 @@ fun AppRootScreen() {
                 .padding(innerPadding)
         ) {
             when (selectedTab) {
-                0 -> HomeScreen()
-                else -> DiagnosticsScreen(diagnostics = diagnostics)
+                0 -> HomeScreen(
+                    captureState = captureState,
+                    autoLaunchGame = autoLaunchGame,
+                    onToggleAutoLaunchGame = onToggleAutoLaunchGame,
+                    onStartCapture = onStartCapture,
+                    onStopCapture = onStopCapture,
+                    onLaunchGame = onLaunchGame
+                )
+                else -> DiagnosticsScreen(
+                    diagnostics = diagnostics,
+                    captureState = captureState
+                )
             }
         }
     }
 }
 
 @Composable
-private fun HomeScreen() {
+private fun HomeScreen(
+    captureState: CaptureUiState,
+    autoLaunchGame: Boolean,
+    onToggleAutoLaunchGame: (Boolean) -> Unit,
+    onStartCapture: () -> Unit,
+    onStopCapture: () -> Unit,
+    onLaunchGame: () -> Unit
+) {
+    val isRunning = captureState.status == CaptureStatus.RUNNING
+    val previewBitmap = captureState.landscapeBitmap ?: captureState.latestBitmap
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -114,17 +153,79 @@ private fun HomeScreen() {
                 containerColor = MaterialTheme.colorScheme.secondaryContainer
             )
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "画面取得テスト",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = captureState.status.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Text(
-                    text = "アプリは正常に起動しました",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "現在は第0段階（ビルドと起動確認）です。次の段階から「画面取得」と「BGM再生」を順番に追加していきます。",
+                    text = captureState.statusMessage,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (captureState.lastError != null) {
+                    Text(
+                        text = "詳細: ${captureState.lastError}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Button(
+                    onClick = { if (isRunning) onStopCapture() else onStartCapture() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isRunning) "画面取得を停止" else "画面取得を開始")
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "開始時に自動で星の翼を開く",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "オンにすると許可直後に星の翼を起動します",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoLaunchGame,
+                        onCheckedChange = onToggleAutoLaunchGame
+                    )
+                }
+                OutlinedButton(
+                    onClick = onLaunchGame,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("星の翼を開く")
+                }
             }
         }
 
@@ -134,42 +235,55 @@ private fun HomeScreen() {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "現在のステータス（準備枠）",
+                    text = "取得画像の確認（横画面を優先表示）",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 HorizontalDivider()
-                StatusRow(label = "自動切替", value = "未実装（第3段階で追加）")
-                StatusRow(label = "画面取得", value = "未実装（第1段階で追加）")
-                StatusRow(label = "BGM再生", value = "未実装（第2段階で追加）")
-                StatusRow(label = "現在の認識場面", value = "待機中")
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "今後の開発ロードマップ",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                StatusRow(label = "総取得回数", value = "${captureState.totalFrames} 回")
+                StatusRow(
+                    label = "横画面取得",
+                    value = "${captureState.landscapeFrames} 回（映像あり: ${captureState.landscapeNonBlackFrames} 回）"
                 )
-                HorizontalDivider()
-                Text("・第0段階：アプリ起動・診断画面（今回）")
-                Text("・第1段階：星の翼の画面取得（MediaProjection）")
-                Text("・第2段階：MP3/WAV登録・ゲーム音と同時再生")
-                Text("・第3段階：まず2場面（ロビー・対戦中）を自動認識")
-                Text("・第4段階：残り6場面の追加と誤切替防止")
-                Text("・第5段階：安定化と配布用APK仕上げ")
+                StatusRow(
+                    label = "横画面の明るさ",
+                    value = "${"%.1f".format(captureState.landscapeAvgLuma)} / 255"
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "取得プレビュー",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .background(Color.Black)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "まだ画像は取得されていません",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DiagnosticsScreen(diagnostics: DeviceDiagnostics) {
+private fun DiagnosticsScreen(
+    diagnostics: DeviceDiagnostics,
+    captureState: CaptureUiState
+) {
     val context = LocalContext.current
     var copiedNotice by remember { mutableStateOf(false) }
 
@@ -186,20 +300,17 @@ private fun DiagnosticsScreen(diagnostics: DeviceDiagnostics) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "端末・アプリ診断情報",
+                    text = "端末・画面取得診断情報",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 HorizontalDivider()
                 StatusRow(label = "バージョン", value = diagnostics.versionName)
-                StatusRow(label = "メーカー", value = diagnostics.manufacturer)
-                StatusRow(label = "機種名", value = diagnostics.model)
+                StatusRow(label = "機種名", value = "${diagnostics.manufacturer} ${diagnostics.model}")
                 StatusRow(label = "Android OS", value = "${diagnostics.androidVersion} (API ${diagnostics.apiLevel})")
-                StatusRow(
-                    label = "画面解像度",
-                    value = "${diagnostics.screenWidthPx} × ${diagnostics.screenHeightPx} px"
-                )
-                StatusRow(label = "画面密度", value = "${diagnostics.densityDpi} dpi")
+                StatusRow(label = "画面取得状態", value = captureState.status.label)
+                StatusRow(label = "取得サイズ", value = "${captureState.latestCaptureWidth} × ${captureState.latestCaptureHeight}")
+                StatusRow(label = "横画面の映像あり", value = "${captureState.landscapeNonBlackFrames} 回")
             }
         }
 
@@ -207,7 +318,7 @@ private fun DiagnosticsScreen(diagnostics: DeviceDiagnostics) {
             onClick = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(
-                    ClipData.newPlainText("診断情報", diagnostics.toCopyableReport())
+                    ClipData.newPlainText("診断情報", diagnostics.toCopyableReport(captureState))
                 )
                 copiedNotice = true
             },
@@ -218,7 +329,7 @@ private fun DiagnosticsScreen(diagnostics: DeviceDiagnostics) {
 
         if (copiedNotice) {
             Text(
-                text = "コピーしました！必要に応じてチャットに貼り付けて共有できます。",
+                text = "コピーしました！結果をチャットに貼り付けて共有できます。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary
             )
