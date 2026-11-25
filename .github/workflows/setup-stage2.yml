@@ -1,0 +1,557 @@
+name: Setup Stage 2 Core
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create Stage 2 Core files
+        run: |
+          set -euo pipefail
+          mkdir -p gradle app/src/main/java/com/hoshinotsubasa/bgm/audio app/src/main/java/com/hoshinotsubasa/bgm/data
+
+          cat <<'__S2__' > gradle/libs.versions.toml
+          [versions]
+          agp = "9.3.1"
+          kotlin = "2.4.21"
+          coreKtx = "1.19.1"
+          lifecycle = "2.11.1"
+          activityCompose = "1.13.0"
+          composeBom = "2026.09.00"
+          media3 = "1.9.3"
+
+          [libraries]
+          androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+          androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
+          androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+          androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+          androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+          androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+          androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+          androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+          androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+          androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+
+          [plugins]
+          android-application = { id = "com.android.application", version.ref = "agp" }
+          kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+          __S2__
+
+          cat <<'__S2__' > app/build.gradle.kts
+          plugins {
+              alias(libs.plugins.android.application)
+              alias(libs.plugins.kotlin.compose)
+          }
+
+          android {
+              namespace = "com.hoshinotsubasa.bgm"
+              compileSdk = 37
+              defaultConfig {
+                  applicationId = "com.hoshinotsubasa.bgm"
+                  minSdk = 24
+                  targetSdk = 36
+                  versionCode = 3
+                  versionName = "0.3.0-stage2"
+              }
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              buildFeatures {
+                  compose = true
+                  buildConfig = true
+              }
+          }
+
+          dependencies {
+              implementation(libs.androidx.core.ktx)
+              implementation(libs.androidx.lifecycle.runtime.ktx)
+              implementation(libs.androidx.activity.compose)
+              implementation(platform(libs.androidx.compose.bom))
+              implementation(libs.androidx.compose.ui)
+              implementation(libs.androidx.compose.ui.graphics)
+              implementation(libs.androidx.compose.ui.tooling.preview)
+              implementation(libs.androidx.compose.material3)
+              implementation(libs.androidx.media3.exoplayer)
+              implementation(libs.androidx.media3.common)
+          }
+          __S2__
+
+          cat <<'__S2__' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <queries><package android:name="com.xjpstyx.xzy" /></queries>
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.HoshinoBgmSwitcher">
+                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".capture.ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+                  <service android:name=".audio.BgmPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+              </application>
+          </manifest>
+          __S2__
+
+          cat <<'__S2__' > app/src/main/java/com/hoshinotsubasa/bgm/data/BgmModels.kt
+          package com.hoshinotsubasa.bgm.data
+
+          enum class GameScene(val displayName: String, val description: String, val defaultRepeat: RepeatMode) {
+              LOBBY("ロビー", "メイン・編成画面", RepeatMode.LOOP),
+              MATCHING("マッチング中", "対戦検索中", RepeatMode.LOOP),
+              MATCH_SUCCESS("マッチング成功", "参戦確認ポップアップ", RepeatMode.LOOP),
+              BAN_PICK("BAN / PICK", "キャラBAN・選択画面", RepeatMode.LOOP),
+              VS("VS", "VS・ロード画面", RepeatMode.LOOP),
+              BATTLE_START("対戦開始", "STANDBY・カウントダウン", RepeatMode.LOOP),
+              BATTLE("対戦中", "戦闘プレイ中", RepeatMode.LOOP),
+              VICTORY("勝利・リザルト", "勝利表示〜リザルト", RepeatMode.ONCE),
+              DEFEAT("敗北・リザルト", "敗北表示〜リザルト", RepeatMode.ONCE)
+          }
+
+          enum class PlaybackMode(val label: String) { SEQUENTIAL("順番"), RANDOM("ランダム"), RANDOM_FIXED("場面内固定") }
+          enum class RepeatMode(val label: String) { LOOP("ループ再生"), ONCE("1回再生") }
+          enum class SceneBehavior(val label: String) { PLAY("再生"), STOP("停止"), KEEP("維持") }
+
+          enum class AudioFocusMode(val label: String, val description: String) {
+              MIX_WITH_GAME("同時再生優先（推奨）", "Audio Focusに干渉せず、ゲーム音・ボイスと重ねて鳴らします"),
+              STANDARD("標準（Audio Focus取得）", "Android標準の音声割り込み制御を使います")
+          }
+
+          data class BgmTrack(val id: String, val title: String, val fileName: String, val filePath: String, val format: String, val addedAtMs: Long)
+
+          data class SceneBgmConfig(
+              val scene: GameScene,
+              val behavior: SceneBehavior = SceneBehavior.PLAY,
+              val trackIds: List<String> = emptyList(),
+              val playbackMode: PlaybackMode = PlaybackMode.SEQUENTIAL,
+              val repeatMode: RepeatMode = scene.defaultRepeat,
+              val volume: Float = 1.0f,
+              val useBattleBgm: Boolean = false
+          )
+
+          data class BgmAppSettings(
+              val masterVolume: Float = 1.0f,
+              val audioFocusMode: AudioFocusMode = AudioFocusMode.MIX_WITH_GAME,
+              val autoSwitchEnabled: Boolean = false,
+              val tracks: List<BgmTrack> = emptyList(),
+              val scenes: Map<GameScene, SceneBgmConfig> = emptyMap()
+          ) {
+              fun configFor(scene: GameScene): SceneBgmConfig = scenes[scene] ?: SceneBgmConfig(scene = scene)
+              fun effectiveConfigFor(scene: GameScene): SceneBgmConfig {
+                  val raw = configFor(scene)
+                  if (scene == GameScene.VS && raw.useBattleBgm) {
+                      return configFor(GameScene.BATTLE).copy(scene = GameScene.VS, useBattleBgm = true)
+                  }
+                  return raw
+              }
+          }
+          __S2__
+
+          cat <<'__S2__' > app/src/main/java/com/hoshinotsubasa/bgm/data/BgmRepository.kt
+          package com.hoshinotsubasa.bgm.data
+
+          import android.content.Context
+          import android.net.Uri
+          import android.provider.OpenableColumns
+          import java.io.File
+          import java.io.FileOutputStream
+          import java.security.MessageDigest
+
+          data class ImportResult(val importedTracks: List<BgmTrack>, val skippedCount: Int, val errorMessage: String? = null)
+
+          object BgmRepository {
+              fun importAudioFiles(context: Context, uris: List<Uri>, existingTracks: List<BgmTrack>): ImportResult {
+                  val poolDir = File(context.filesDir, "bgm/pool").apply { mkdirs() }
+                  val imported = mutableListOf<BgmTrack>()
+                  var skipped = 0
+                  for (uri in uris) {
+                      val displayName = queryDisplayName(context, uri) ?: "audio.mp3"
+                      val mime = context.contentResolver.getType(uri)?.lowercase() ?: ""
+                      val lower = displayName.lowercase()
+                      val format = when {
+                          lower.endsWith(".mp3") || mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
+                          lower.endsWith(".wav") || mime.contains("wav") || mime.contains("wave") -> "WAV"
+                          else -> null
+                      }
+                      if (format == null) { skipped++; continue }
+                      val safeName = displayName.replace('/', '_').replace('\\', '_')
+                      val tempFile = File(poolDir, "tmp_${System.nanoTime()}")
+                      val digest = MessageDigest.getInstance("SHA-256")
+                      try {
+                          val input = context.contentResolver.openInputStream(uri) ?: run { skipped++; continue }
+                          input.use { ins ->
+                              FileOutputStream(tempFile).use { out ->
+                                  val buf = ByteArray(64 * 1024)
+                                  while (true) {
+                                      val n = ins.read(buf); if (n < 0) break
+                                      digest.update(buf, 0, n); out.write(buf, 0, n)
+                                  }
+                              }
+                          }
+                          val hash16 = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+                          val targetFile = File(poolDir, "${hash16}_${safeName}")
+                          if (targetFile.exists()) tempFile.delete()
+                          else if (!tempFile.renameTo(targetFile)) { tempFile.delete(); skipped++; continue }
+                          val dup = existingTracks.any { it.filePath == targetFile.absolutePath } || imported.any { it.filePath == targetFile.absolutePath }
+                          if (!dup) {
+                              imported.add(BgmTrack(hash16, displayName.substringBeforeLast('.', displayName), displayName, targetFile.absolutePath, format, System.currentTimeMillis()))
+                          }
+                      } catch (e: Exception) {
+                          tempFile.delete()
+                          return ImportResult(imported, skipped, e.message ?: "取り込みエラー")
+                      }
+                  }
+                  return ImportResult(imported, skipped)
+              }
+
+              fun deleteTrackFile(context: Context, track: BgmTrack) {
+                  try {
+                      val root = File(context.filesDir, "bgm").canonicalPath
+                      val target = File(track.filePath).canonicalFile
+                      if (target.path.startsWith(root + File.separator) && target.isFile) target.delete()
+                  } catch (_: Exception) {}
+              }
+
+              private fun queryDisplayName(context: Context, uri: Uri): String? = try {
+                  context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                      if (c.moveToFirst()) c.getString(0) else null
+                  }
+              } catch (_: Exception) { null }
+          }
+          __S2__
+
+          cat <<'__S2__' > app/src/main/java/com/hoshinotsubasa/bgm/data/BgmSettingsStore.kt
+          package com.hoshinotsubasa.bgm.data
+
+          import android.content.Context
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+
+          object BgmSettingsStore {
+              private const val PREFS_NAME = "bgm_settings_v2"
+              private const val KEY_JSON = "settings_json"
+              private val _settings = MutableStateFlow(BgmAppSettings())
+              val settings: StateFlow<BgmAppSettings> = _settings.asStateFlow()
+              private var loaded = false
+
+              fun ensureLoaded(context: Context): BgmAppSettings {
+                  if (!loaded) { _settings.value = loadFromPrefs(context); loaded = true }
+                  return _settings.value
+              }
+
+              fun save(context: Context, newSettings: BgmAppSettings) {
+                  _settings.value = newSettings; loaded = true
+                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_JSON, serialize(newSettings)).apply()
+              }
+
+              private fun loadFromPrefs(context: Context): BgmAppSettings {
+                  val json = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_JSON, null) ?: return BgmAppSettings()
+                  return try { parse(json) } catch (_: Exception) { BgmAppSettings() }
+              }
+
+              private fun serialize(s: BgmAppSettings): String {
+                  val root = JSONObject()
+                  root.put("masterVolume", s.masterVolume.toDouble())
+                  root.put("audioFocusMode", s.audioFocusMode.name)
+                  root.put("autoSwitchEnabled", s.autoSwitchEnabled)
+                  root.put("tracks", JSONArray().apply {
+                      s.tracks.forEach { t ->
+                          put(JSONObject().apply {
+                              put("id", t.id); put("title", t.title); put("fileName", t.fileName)
+                              put("filePath", t.filePath); put("format", t.format); put("addedAtMs", t.addedAtMs)
+                          })
+                      }
+                  })
+                  root.put("scenes", JSONObject().apply {
+                      GameScene.entries.forEach { scene ->
+                          val c = s.configFor(scene)
+                          put(scene.name, JSONObject().apply {
+                              put("behavior", c.behavior.name); put("trackIds", JSONArray(c.trackIds))
+                              put("playbackMode", c.playbackMode.name); put("repeatMode", c.repeatMode.name)
+                              put("volume", c.volume.toDouble()); put("useBattleBgm", c.useBattleBgm)
+                          })
+                      }
+                  })
+                  return root.toString()
+              }
+
+              private fun parse(json: String): BgmAppSettings {
+                  val root = JSONObject(json)
+                  val tracks = mutableListOf<BgmTrack>()
+                  val tArr = root.optJSONArray("tracks") ?: JSONArray()
+                  for (i in 0 until tArr.length()) {
+                      val o = tArr.getJSONObject(i)
+                      val path = o.optString("filePath")
+                      if (path.isBlank() || !File(path).exists()) continue
+                      tracks.add(BgmTrack(o.optString("id"), o.optString("title"), o.optString("fileName"), path, o.optString("format", "MP3"), o.optLong("addedAtMs", 0L)))
+                  }
+                  val validIds = tracks.map { it.id }.toSet()
+                  val scenesObj = root.optJSONObject("scenes") ?: JSONObject()
+                  val scenes = mutableMapOf<GameScene, SceneBgmConfig>()
+                  for (scene in GameScene.entries) {
+                      val o = scenesObj.optJSONObject(scene.name) ?: continue
+                      val ids = mutableListOf<String>()
+                      val idArr = o.optJSONArray("trackIds") ?: JSONArray()
+                      for (i in 0 until idArr.length()) { val id = idArr.getString(i); if (id in validIds) ids.add(id) }
+                      scenes[scene] = SceneBgmConfig(
+                          scene = scene,
+                          behavior = enumOr(o.optString("behavior"), SceneBehavior.PLAY),
+                          trackIds = ids,
+                          playbackMode = enumOr(o.optString("playbackMode"), PlaybackMode.SEQUENTIAL),
+                          repeatMode = enumOr(o.optString("repeatMode"), scene.defaultRepeat),
+                          volume = o.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+                          useBattleBgm = scene == GameScene.VS && o.optBoolean("useBattleBgm", false)
+                      )
+                  }
+                  return BgmAppSettings(
+                      masterVolume = root.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1f),
+                      audioFocusMode = enumOr(root.optString("audioFocusMode"), AudioFocusMode.MIX_WITH_GAME),
+                      autoSwitchEnabled = root.optBoolean("autoSwitchEnabled", false),
+                      tracks = tracks,
+                      scenes = scenes
+                  )
+              }
+
+              private inline fun <reified T : Enum<T>> enumOr(name: String?, def: T): T =
+                  if (name.isNullOrBlank()) def else try { enumValueOf<T>(name) } catch (_: Exception) { def }
+          }
+          __S2__
+
+          cat <<'__S2__' > app/src/main/java/com/hoshinotsubasa/bgm/audio/BgmState.kt
+          package com.hoshinotsubasa.bgm.audio
+
+          import com.hoshinotsubasa.bgm.data.AudioFocusMode
+          import com.hoshinotsubasa.bgm.data.GameScene
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.update
+
+          enum class BgmPlaybackStatus(val label: String) { STOPPED("停止中"), PLAYING("再生中"), PAUSED("一時停止中"), ERROR("再生エラー") }
+
+          data class BgmUiState(
+              val status: BgmPlaybackStatus = BgmPlaybackStatus.STOPPED,
+              val currentTrackId: String? = null,
+              val currentTrackTitle: String = "なし",
+              val currentScene: GameScene? = null,
+              val isPreview: Boolean = false,
+              val isLooping: Boolean = false,
+              val effectiveVolume: Float = 1.0f,
+              val audioFocusMode: AudioFocusMode = AudioFocusMode.MIX_WITH_GAME,
+              val lastError: String? = null
+          )
+
+          object BgmStateHolder {
+              private val _state = MutableStateFlow(BgmUiState())
+              val state: StateFlow<BgmUiState> = _state.asStateFlow()
+              fun update(transform: (BgmUiState) -> BgmUiState) = _state.update(transform)
+          }
+          __S2__
+
+          cat <<'__S2__' > app/src/main/java/com/hoshinotsubasa/bgm/audio/BgmPlaybackService.kt
+          package com.hoshinotsubasa.bgm.audio
+
+          import android.app.*
+          import android.content.*
+          import android.content.pm.ServiceInfo
+          import android.net.Uri
+          import android.os.Build
+          import android.os.IBinder
+          import androidx.core.app.NotificationCompat
+          import androidx.core.app.ServiceCompat
+          import androidx.core.content.ContextCompat
+          import androidx.media3.common.*
+          import androidx.media3.exoplayer.ExoPlayer
+          import com.hoshinotsubasa.bgm.MainActivity
+          import com.hoshinotsubasa.bgm.data.*
+          import java.io.File
+
+          class BgmPlaybackService : Service() {
+              companion object {
+                  private const val CHANNEL_ID = "bgm_playback_channel"
+                  private const val NOTIFICATION_ID = 1002
+                  private const val ACTION_PLAY_PREVIEW = "com.hoshinotsubasa.bgm.audio.PLAY_PREVIEW"
+                  private const val ACTION_PLAY_SCENE = "com.hoshinotsubasa.bgm.audio.PLAY_SCENE"
+                  private const val ACTION_PAUSE = "com.hoshinotsubasa.bgm.audio.PAUSE"
+                  private const val ACTION_RESUME = "com.hoshinotsubasa.bgm.audio.RESUME"
+                  private const val ACTION_STOP = "com.hoshinotsubasa.bgm.audio.STOP"
+                  private const val ACTION_APPLY_SETTINGS = "com.hoshinotsubasa.bgm.audio.APPLY_SETTINGS"
+                  private const val EXTRA_TRACK_ID = "extra_track_id"
+                  private const val EXTRA_SCENE_NAME = "extra_scene_name"
+
+                  fun playPreview(context: Context, trackId: String) = startWith(context, ACTION_PLAY_PREVIEW) { putExtra(EXTRA_TRACK_ID, trackId) }
+                  fun playScene(context: Context, scene: GameScene) = startWith(context, ACTION_PLAY_SCENE) { putExtra(EXTRA_SCENE_NAME, scene.name) }
+                  fun pause(context: Context) = startWith(context, ACTION_PAUSE)
+                  fun resume(context: Context) = startWith(context, ACTION_RESUME)
+                  fun stop(context: Context) { context.stopService(Intent(context, BgmPlaybackService::class.java)) }
+                  fun applySettingsIfActive(context: Context) {
+                      val st = BgmStateHolder.state.value.status
+                      if (st == BgmPlaybackStatus.PLAYING || st == BgmPlaybackStatus.PAUSED) startWith(context, ACTION_APPLY_SETTINGS)
+                  }
+                  private fun startWith(context: Context, action: String, extras: Intent.() -> Unit = {}) {
+                      ContextCompat.startForegroundService(context, Intent(context, BgmPlaybackService::class.java).apply { this.action = action; extras() })
+                  }
+              }
+
+              private var player: ExoPlayer? = null
+              private var currentTrackPath: String? = null
+              private var currentScene: GameScene? = null
+              private var currentSceneVolume = 1.0f
+              private val seqIdx = mutableMapOf<GameScene, Int>()
+              private val fixedRnd = mutableMapOf<GameScene, String>()
+
+              private val listener = object : Player.Listener {
+                  override fun onPlaybackStateChanged(playbackState: Int) {
+                      if (playbackState == Player.STATE_ENDED) {
+                          BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.STOPPED, lastError = null) }
+                          currentTrackPath = null; stopFgAndSelf()
+                      }
+                  }
+                  override fun onPlayerError(error: PlaybackException) {
+                      BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "${error.errorCodeName}: ${error.message ?: "再生失敗"}") }
+                      currentTrackPath = null; stopFgAndSelf()
+                  }
+              }
+
+              override fun onCreate() { super.onCreate(); createChannel(); BgmSettingsStore.ensureLoaded(applicationContext) }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  val action = intent?.action
+                  if (action == ACTION_STOP) { resetState(); stopFgAndSelf(); return START_NOT_STICKY }
+                  startAsFg("BGM準備中")
+                  val settings = BgmSettingsStore.ensureLoaded(applicationContext)
+                  when (action) {
+                      ACTION_PLAY_PREVIEW -> {
+                          val track = settings.tracks.firstOrNull { it.id == intent.getStringExtra(EXTRA_TRACK_ID) }
+                          if (track == null) { resetState(); stopFgAndSelf() } else playTrack(track, true, 1.0f, settings, null, true)
+                      }
+                      ACTION_PLAY_SCENE -> {
+                          val scene = GameScene.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_SCENE_NAME) }
+                          if (scene == null) { resetState(); stopFgAndSelf() } else handleScene(scene, settings)
+                      }
+                      ACTION_PAUSE -> player?.takeIf { it.isPlaying }?.let { it.pause(); BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.PAUSED) }; refreshNotif() } ?: if (player == null) stopFgAndSelf() else Unit
+                      ACTION_RESUME -> player?.let { applyAudio(it, settings); it.play(); BgmStateHolder.update { s -> s.copy(status = BgmPlaybackStatus.PLAYING) }; refreshNotif() } ?: stopFgAndSelf()
+                      ACTION_APPLY_SETTINGS -> player?.let { applyAudio(it, settings); refreshNotif() } ?: stopFgAndSelf()
+                      else -> stopFgAndSelf()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              override fun onDestroy() { releasePlayer(); super.onDestroy() }
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private fun handleScene(scene: GameScene, settings: BgmAppSettings) {
+                  val prev = currentScene; if (prev != null && prev != scene) fixedRnd.remove(prev)
+                  currentScene = scene
+                  val cfg = settings.effectiveConfigFor(scene)
+                  if (cfg.behavior == SceneBehavior.KEEP) { if (player == null) stopFgAndSelf() else refreshNotif(); return }
+                  if (cfg.behavior == SceneBehavior.STOP) { resetState(); stopFgAndSelf(); return }
+                  val tracks = cfg.trackIds.mapNotNull { id -> settings.tracks.firstOrNull { it.id == id && File(it.filePath).exists() } }
+                  if (tracks.isEmpty()) { resetState(); stopFgAndSelf(); return }
+                  val loop = cfg.repeatMode == RepeatMode.LOOP
+                  val p = player; val active = currentTrackPath
+                  val sameIdx = if (active != null) tracks.indexOfFirst { it.filePath == active } else -1
+                  if (loop && p != null && sameIdx >= 0 && (p.isPlaying || BgmStateHolder.state.value.status == BgmPlaybackStatus.PAUSED)) {
+                      currentSceneVolume = cfg.volume; seqIdx[scene] = sameIdx + 1
+                      if (cfg.playbackMode == PlaybackMode.RANDOM_FIXED) fixedRnd[scene] = tracks[sameIdx].id
+                      p.repeatMode = Player.REPEAT_MODE_ONE; applyAudio(p, settings)
+                      val tr = tracks[sameIdx]
+                      BgmStateHolder.update { it.copy(currentTrackId = tr.id, currentTrackTitle = tr.title, currentScene = scene, isPreview = false, isLooping = true, lastError = null) }
+                      refreshNotif(); return
+                  }
+                  val chosen = when (cfg.playbackMode) {
+                      PlaybackMode.SEQUENTIAL -> { val i = (seqIdx[scene] ?: 0) % tracks.size; seqIdx[scene] = i + 1; tracks[i] }
+                      PlaybackMode.RANDOM -> tracks.random()
+                      PlaybackMode.RANDOM_FIXED -> tracks.firstOrNull { it.id == fixedRnd[scene] } ?: tracks.random().also { fixedRnd[scene] = it.id }
+                  }
+                  playTrack(chosen, loop, cfg.volume, settings, scene, false)
+              }
+
+              private fun playTrack(track: BgmTrack, loop: Boolean, sceneVol: Float, settings: BgmAppSettings, scene: GameScene?, preview: Boolean) {
+                  val file = File(track.filePath)
+                  if (!file.exists()) { BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.ERROR, lastError = "ファイルなし: ${track.fileName}") }; stopFgAndSelf(); return }
+                  val p = player ?: ExoPlayer.Builder(applicationContext).build().also { it.addListener(listener); player = it }
+                  currentTrackPath = track.filePath; currentSceneVolume = sceneVol
+                  applyAudio(p, settings)
+                  p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                  p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file))); p.prepare(); p.play()
+                  BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.PLAYING, currentTrackId = track.id, currentTrackTitle = track.title, currentScene = scene, isPreview = preview, isLooping = loop, lastError = null) }
+                  refreshNotif()
+              }
+
+              private fun applyAudio(p: ExoPlayer, settings: BgmAppSettings) {
+                  val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+                  p.setAudioAttributes(attrs, settings.audioFocusMode == AudioFocusMode.STANDARD)
+                  val vol = (settings.masterVolume * currentSceneVolume).coerceIn(0f, 1f)
+                  p.volume = vol
+                  BgmStateHolder.update { it.copy(effectiveVolume = vol, audioFocusMode = settings.audioFocusMode) }
+              }
+
+              private fun resetState() {
+                  releasePlayer(); currentTrackPath = null; currentScene = null
+                  BgmStateHolder.update { it.copy(status = BgmPlaybackStatus.STOPPED, currentTrackId = null, currentTrackTitle = "なし", currentScene = null, isPreview = false) }
+              }
+
+              private fun releasePlayer() {
+                  player?.let { try { it.removeListener(listener); it.stop(); it.release() } catch (_: Exception) {} }
+                  player = null
+              }
+
+              private fun stopFgAndSelf() { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE); stopSelf() }
+              private fun startAsFg(text: String) {
+                  val t = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+                  ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotif(text), t)
+              }
+              private fun refreshNotif() {
+                  val st = BgmStateHolder.state.value
+                  val pre = when { st.status == BgmPlaybackStatus.PAUSED -> "一時停止"; st.isPreview -> "試聴中"; st.currentScene != null -> st.currentScene.displayName; else -> "再生中" }
+                  getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotif("$pre: ${st.currentTrackTitle}"))
+              }
+              private fun createChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL_ID, "BGM再生", NotificationManager.IMPORTANCE_LOW))
+              }
+              private fun buildNotif(text: String): Notification {
+                  val openPi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                  val paused = BgmStateHolder.state.value.status == BgmPlaybackStatus.PAUSED
+                  val togPi = PendingIntent.getService(this, 1, Intent(this, BgmPlaybackService::class.java).apply { action = if (paused) ACTION_RESUME else ACTION_PAUSE }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                  val stopPi = PendingIntent.getService(this, 2, Intent(this, BgmPlaybackService::class.java).apply { action = ACTION_STOP }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                  return NotificationCompat.Builder(this, CHANNEL_ID).setContentTitle("星の翼 BGM再生").setContentText(text).setSmallIcon(android.R.drawable.ic_media_play).setContentIntent(openPi).setOngoing(true).addAction(0, if (paused) "再開" else "一時停止", togPi).addAction(0, "停止", stopPi).build()
+              }
+          }
+          __S2__
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle/libs.versions.toml app/build.gradle.kts app/src/main/AndroidManifest.xml \
+            app/src/main/java/com/hoshinotsubasa/bgm/data/BgmModels.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/data/BgmRepository.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/data/BgmSettingsStore.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/audio/BgmState.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/audio/BgmPlaybackService.kt
+          if ! git diff --cached --quiet; then git commit -m "Stage 2 Core"; git push; fi
