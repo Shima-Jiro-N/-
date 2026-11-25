@@ -18,14 +18,7 @@ data class BgmUiState(
     val isLooping: Boolean = false,
     val effectiveVolume: Float = 1.0f,
     val audioFocusMode: AudioFocusMode = AudioFocusMode.MIX_WITH_GAME,
-    val lastError: String? = null,
-    val fileSizeBytes: Long = 0L,
-    val playerStateText: String = "-",
-    val isActuallyPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val deviceVolumeText: String = "-",
-    val engineName: String = "Media3"
+    val lastError: String? = null
 )
 
 object BgmStateHolder {
