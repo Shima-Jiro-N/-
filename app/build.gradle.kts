@@ -10,8 +10,8 @@ android {
         applicationId = "com.hoshinotsubasa.bgm"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-stage2"
+        versionCode = 5
+        versionName = "0.4.0-stageB"
     }
     buildTypes {
         release {
