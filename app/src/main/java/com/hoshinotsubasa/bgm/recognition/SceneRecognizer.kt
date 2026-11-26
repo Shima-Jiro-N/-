@@ -12,7 +12,7 @@ import kotlin.math.abs
 class SceneRecognizer {
     companion object {
         private const val REQUIRED_NORMAL = 3
-        private const val REQUIRED_SHORT = 2
+        private const val REQUIRED_RESULT = 2
         private const val REQUIRED_UNCERTAIN = 5
         private const val MAX_HISTORY = 40
     }
@@ -51,67 +51,65 @@ class SceneRecognizer {
         val timer = evalTopTimer(pixelBuf, w, active)
         val boost = evalBottomBoost(pixelBuf, w, active)
         val battleStrong = listOf(radar, gauge, timer, boost).count { it >= 0.40f }
-        val hasCoreHud = (radar >= 0.33f && gauge >= 0.28f) || battleStrong >= 3
-        val battleScore = (radar * 0.34f + gauge * 0.34f + timer * 0.16f + boost * 0.16f).coerceIn(0f, 1f)
+        val hasCoreHud = (radar >= 0.35f && gauge >= 0.30f) || battleStrong >= 3
+        val hudScore = (radar * 0.34f + gauge * 0.34f + timer * 0.16f + boost * 0.16f).coerceIn(0f, 1f)
 
+        // 対戦開始STANDBYも「対戦中」として扱う（対戦開始と同時に対戦BGM開始）
+        val standbyScore = if (hasCoreHud) 0f else evalBattleStartStandby(pixelBuf, w, active)
+        val battleScore = maxOf(hudScore, standbyScore)
+        val isBattleStart = standbyScore > hudScore && standbyScore >= 0.54f
+
+        // マッチング中・マッチング成功も「ロビー」として扱う（同一BGM継続）
         val topYellow = evalLemonYellowRatio(pixelBuf, w, active, 0.13f, 0.33f, 0.015f, 0.10f)
         val brYellow = evalLemonYellowRatio(pixelBuf, w, active, 0.70f, 0.98f, 0.72f, 0.94f)
         val bottomMenu = evalLobbyBottomMenu(pixelBuf, w, active)
-        val lobbyRaw = maxOf(topYellow * 0.55f + brYellow * 0.45f, brYellow * 0.65f + bottomMenu * 0.35f, topYellow * 0.65f + bottomMenu * 0.35f)
-        val lobbyScore = (lobbyRaw - if (hasCoreHud) 0.6f else battleScore * 0.45f).coerceIn(0f, 1f)
-
-        val customRoomScore = if (hasCoreHud) 0f else evalCustomRoom(pixelBuf, w, active)
+        val stdLobby = maxOf(topYellow * 0.55f + brYellow * 0.45f, brYellow * 0.65f + bottomMenu * 0.35f, topYellow * 0.65f + bottomMenu * 0.35f)
         val matchingScore = if (hasCoreHud) 0f else evalMatching(pixelBuf, w, active, topYellow, brYellow)
         val matchSuccessScore = if (hasCoreHud) 0f else evalMatchSuccess(pixelBuf, w, active)
+        val lobbyScore = (maxOf(stdLobby, matchingScore, matchSuccessScore) - if (hasCoreHud) 0.6f else hudScore * 0.45f).coerceIn(0f, 1f)
+
+        val customRoomScore = if (hasCoreHud) 0f else evalCustomRoom(pixelBuf, w, active)
         val banPickScore = if (hasCoreHud) 0f else evalBanPick(pixelBuf, w, active, avgLuma)
         val vsScore = if (hasCoreHud) 0f else evalVsScreen(pixelBuf, w, active)
-        val loadingIdScore = if (hasCoreHud || vsScore >= 0.48f) 0f else evalLoadingId(pixelBuf, w, active)
-        val battleStartScore = if (hasCoreHud) 0f else evalBattleStartStandby(pixelBuf, w, active)
+        val loadingSilentScore = if (hasCoreHud || vsScore >= 0.48f) 0f else evalLoadingId(pixelBuf, w, active)
 
         val (victoryScore, defeatScore, warmDelta, bandLuma) =
-            if (hasCoreHud || battleScore >= 0.45f || battleStartScore >= 0.48f) {
-                listOf(0f, 0f, 0f, 0f)
-            } else {
-                evalResultVictoryDefeat(pixelBuf, w, active)
-            }
+            if (hasCoreHud || hudScore >= 0.45f || standbyScore >= 0.48f) listOf(0f, 0f, 0f, 0f)
+            else evalResultVictoryDefeat(pixelBuf, w, active)
 
-        val detail = "R=${pct(radar)} G=${pct(gauge)} T=${pct(timer)} B=${pct(boost)} | bandL=${"%.0f".format(bandLuma)} w=${"%.1f".format(warmDelta)}"
-        val bd = FeatureBreakdown(
-            lobbyScore = lobbyScore, customRoomScore = customRoomScore,
-            matchingScore = matchingScore, matchSuccessScore = matchSuccessScore,
-            banPickScore = banPickScore, vsScore = vsScore,
-            loadingIdScore = loadingIdScore, battleStartScore = battleStartScore,
-            battleScore = battleScore, victoryScore = victoryScore, defeatScore = defeatScore,
-            detailText = detail
-        )
+        val detail = "R=${pct(radar)} G=${pct(gauge)} T=${pct(timer)} B=${pct(boost)} stby=${pct(standbyScore)} | bandL=${"%.0f".format(bandLuma)} w=${"%.1f".format(warmDelta)}"
+        val bd = FeatureBreakdown(lobbyScore, customRoomScore, banPickScore, vsScore, loadingSilentScore, battleScore, victoryScore, defeatScore, detail)
 
         val scores = listOf(
             DebugScene.BATTLE to battleScore,
             DebugScene.VICTORY to victoryScore,
             DebugScene.DEFEAT to defeatScore,
-            DebugScene.BATTLE_START to battleStartScore,
-            DebugScene.MATCH_SUCCESS to matchSuccessScore,
             DebugScene.BAN_PICK to banPickScore,
             DebugScene.VS to vsScore,
-            DebugScene.LOADING_ID to loadingIdScore,
+            DebugScene.LOADING_SILENT to loadingSilentScore,
             DebugScene.CUSTOM_ROOM to customRoomScore,
-            DebugScene.MATCHING to matchingScore,
             DebugScene.LOBBY to lobbyScore
         ).sortedByDescending { it.second }
 
         val top = scores[0]; val second = scores[1]
         val minThr = when (top.first) {
-            DebugScene.BATTLE -> 0.45f
-            DebugScene.LOBBY -> 0.48f
-            DebugScene.CUSTOM_ROOM, DebugScene.MATCHING -> 0.50f
-            else -> 0.54f
+            DebugScene.BATTLE -> if (isBattleStart) 0.56f else 0.50f
+            DebugScene.VICTORY, DebugScene.DEFEAT -> 0.74f // タイトル画面/戦闘中の60-68%誤爆を除外し、本物(90%+)のみ検出
+            DebugScene.BAN_PICK, DebugScene.VS -> 0.55f
+            DebugScene.LOADING_SILENT -> 0.56f
+            DebugScene.CUSTOM_ROOM -> 0.52f
+            else -> 0.50f
         }
 
         val (raw, conf, reason) = when {
-            top.first == DebugScene.BATTLE && battleStrong >= 2 && top.second >= minThr && top.second - second.second >= 0.10f ->
-                Triple(DebugScene.BATTLE, top.second, "対戦HUD一致 ($battleStrong/4)")
-            top.first != DebugScene.BATTLE && top.second >= minThr && top.second - second.second >= 0.10f ->
-                Triple(top.first, top.second, "${top.first.label}特徴一致")
+            top.first == DebugScene.BATTLE && (isBattleStart || battleStrong >= 2) && top.second >= minThr && top.second - second.second >= 0.12f ->
+                Triple(DebugScene.BATTLE, top.second, if (isBattleStart) "対戦開始(STANDBY)一致" else "対戦HUD一致 ($battleStrong/4)")
+            top.first != DebugScene.BATTLE && top.second >= minThr && top.second - second.second >= 0.12f -> {
+                val tag = if (top.first == DebugScene.LOBBY && matchSuccessScore >= maxOf(stdLobby, matchingScore)) "ロビー(マッチ成功)一致"
+                else if (top.first == DebugScene.LOBBY && matchingScore > stdLobby) "ロビー(マッチ中)一致"
+                else "${top.first.label}特徴一致"
+                Triple(top.first, top.second, tag)
+            }
             else ->
                 Triple(DebugScene.UNCERTAIN, top.second, "保留 (1位:${top.first.label}${pct(top.second)}% 2位:${second.first.label}${pct(second.second)}%)")
         }
@@ -121,7 +119,7 @@ class SceneRecognizer {
     private fun updateState(raw: DebugScene, conf: Float, reason: String, boundsStr: String, avgLuma: Float, bd: FeatureBreakdown, context: Context) {
         if (raw == candidateScene) candidateCount++ else { candidateScene = raw; candidateCount = 1 }
         val required = when (candidateScene) {
-            DebugScene.VICTORY, DebugScene.DEFEAT, DebugScene.MATCH_SUCCESS, DebugScene.BATTLE_START -> REQUIRED_SHORT
+            DebugScene.VICTORY, DebugScene.DEFEAT -> REQUIRED_RESULT
             DebugScene.UNCERTAIN -> REQUIRED_UNCERTAIN
             else -> REQUIRED_NORMAL
         }
@@ -216,7 +214,6 @@ class SceneRecognizer {
     }
 
     private fun evalMatching(px: IntArray, w: Int, a: Rect, topYellow: Float, brYellow: Float): Float {
-        // 待機画面で右下黄色が消え暗いタイマー枠(73..97%, 74..90%)が出る + 上部黄色タブあり、または上部中央黒タイマーバー(42..58%, 1..8%)
         val brDark = darkRatio(px, w, a, 0.74f, 0.96f, 0.74f, 0.89f, 65)
         val topMidDark = darkRatio(px, w, a, 0.42f, 0.58f, 0.01f, 0.08f, 60)
         val modeA = if (topYellow >= 0.45f && brYellow < 0.15f && brDark >= 0.45f) (topYellow * 0.45f + ((brDark - 0.35f) / 0.45f).coerceIn(0f, 1f) * 0.55f) else 0f
@@ -225,7 +222,6 @@ class SceneRecognizer {
     }
 
     private fun evalMatchSuccess(px: IntArray, w: Int, a: Rect): Float {
-        // 中央横帯全体が非常に暗い半透明(y: 25..66%, 左右側が暗い) + 中央下(x: 34..76%, y: 69..79%)にレモンイエロー「参戦/まもなく」ボタン
         val leftBandDark = darkRatio(px, w, a, 0.05f, 0.22f, 0.25f, 0.68f, 80)
         val rightBandDark = darkRatio(px, w, a, 0.78f, 0.95f, 0.25f, 0.68f, 80)
         val centerBtnYellow = evalLemonYellowRatio(px, w, a, 0.33f, 0.76f, 0.69f, 0.79f)
@@ -243,12 +239,8 @@ class SceneRecognizer {
     }
 
     private fun evalVsScreen(px: IntArray, w: Int, a: Rect): Float {
-        // キャラ立ち絵の薄い中央端を避け、中央寄りの背景帯(0.35..0.47 暖 / 0.53..0.65 寒)と外側の広い領域の最大値を取る + 最下端黒Tip帯
-        val lwNear = meanRB(px, w, a, 0.35f, 0.47f, 0.14f, 0.82f)
-        val lwWide = meanRB(px, w, a, 0.12f, 0.44f, 0.15f, 0.82f)
-        val rcNear = -meanRB(px, w, a, 0.53f, 0.65f, 0.14f, 0.82f)
-        val rcWide = -meanRB(px, w, a, 0.56f, 0.88f, 0.15f, 0.82f)
-        val lw = maxOf(lwNear, lwWide); val rc = maxOf(rcNear, rcWide)
+        val lw = maxOf(meanRB(px, w, a, 0.35f, 0.47f, 0.14f, 0.82f), meanRB(px, w, a, 0.12f, 0.44f, 0.15f, 0.82f))
+        val rc = maxOf(-meanRB(px, w, a, 0.53f, 0.65f, 0.14f, 0.82f), -meanRB(px, w, a, 0.56f, 0.88f, 0.15f, 0.82f))
         val tipBlack = darkRatio(px, w, a, 0.08f, 0.92f, 0.94f, 0.995f, 65)
         val splitScore = minOf(((lw - 14f) / 34f).coerceIn(0f, 1f), ((rc - 14f) / 34f).coerceIn(0f, 1f))
         val tipScore = ((tipBlack - 0.35f) / 0.45f).coerceIn(0f, 1f)
@@ -256,37 +248,30 @@ class SceneRecognizer {
     }
 
     private fun evalLoadingId(px: IntArray, w: Int, a: Rect): Float {
-        // 最下端黒Tip帯 + 左右(0.14..0.44, 0.56..0.86, y: 0.22..0.80)に暗い半透明IDカード(かつ左暖・右寒のVS色対比が弱い)
         val tipBlack = darkRatio(px, w, a, 0.08f, 0.92f, 0.94f, 0.995f, 65)
         if (tipBlack < 0.45f) return 0f
         val lDark = darkRatio(px, w, a, 0.14f, 0.44f, 0.25f, 0.78f, 95)
         val rDark = darkRatio(px, w, a, 0.56f, 0.86f, 0.25f, 0.78f, 95)
         val cardScore = minOf(((lDark - 0.30f) / 0.45f).coerceIn(0f, 1f), ((rDark - 0.30f) / 0.45f).coerceIn(0f, 1f))
-        val tipScore = ((tipBlack - 0.35f) / 0.45f).coerceIn(0f, 1f)
-        return if (cardScore >= 0.35f) (cardScore * 0.60f + tipScore * 0.40f) else 0f
+        return if (cardScore >= 0.35f) (cardScore * 0.60f + ((tipBlack - 0.35f) / 0.45f).coerceIn(0f, 1f) * 0.40f) else 0f
     }
 
     private fun evalBattleStartStandby(px: IntArray, w: Int, a: Rect): Float {
-        // 中央横帯の左右(x: 0.08..0.38 & 0.62..0.92, y: 0.455..0.545)が非常に暗い黒帯 + 上下フチに赤オレンジ線 + 中央白数字
         val lDark = darkRatio(px, w, a, 0.08f, 0.38f, 0.46f, 0.54f, 68)
         val rDark = darkRatio(px, w, a, 0.62f, 0.92f, 0.46f, 0.54f, 68)
         val bandDark = minOf(lDark, rDark)
         if (bandDark < 0.52f) return 0f
-        val topEdgeRB = meanRB(px, w, a, 0.10f, 0.90f, 0.43f, 0.455f)
-        val botEdgeRB = meanRB(px, w, a, 0.10f, 0.90f, 0.545f, 0.57f)
-        val edgeRed = ((minOf(topEdgeRB, botEdgeRB) - 12f) / 35f).coerceIn(0f, 1f)
-        val cWhite = brightRatio(px, w, a, 0.44f, 0.56f, 0.40f, 0.60f, 195)
-        val cScore = ((cWhite - 0.05f) / 0.22f).coerceIn(0f, 1f)
+        val edgeRed = ((minOf(meanRB(px, w, a, 0.10f, 0.90f, 0.43f, 0.455f), meanRB(px, w, a, 0.10f, 0.90f, 0.545f, 0.57f)) - 12f) / 35f).coerceIn(0f, 1f)
+        val cScore = ((brightRatio(px, w, a, 0.44f, 0.56f, 0.40f, 0.60f, 195) - 0.05f) / 0.22f).coerceIn(0f, 1f)
         val bScore = ((bandDark - 0.45f) / 0.40f).coerceIn(0f, 1f)
         return if (edgeRed >= 0.20f && cScore >= 0.25f) (bScore * 0.45f + edgeRed * 0.30f + cScore * 0.25f) else 0f
     }
 
     private fun evalResultVictoryDefeat(px: IntArray, w: Int, a: Rect): List<Float> {
         val warmDelta = meanRB(px, w, a, 0.15f, 0.85f, 0.41f, 0.59f) - 0.5f * (meanRB(px, w, a, 0.15f, 0.85f, 0.15f, 0.28f) + meanRB(px, w, a, 0.15f, 0.85f, 0.72f, 0.85f))
-        // STANDBYとの誤爆防止: 帯左右(0.15..0.37 & 0.63..0.85, y: 0.43..0.57)の平均輝度と暗色率を見る（STANDBYは真っ黒、VICTORY/DEFEATは明るい半透明帯）
         val sideBandLuma = 0.5f * (meanLuma(px, w, a, 0.15f, 0.37f, 0.43f, 0.57f) + meanLuma(px, w, a, 0.63f, 0.85f, 0.43f, 0.57f))
         val sideBandDark = 0.5f * (darkRatio(px, w, a, 0.15f, 0.37f, 0.44f, 0.56f, 65) + darkRatio(px, w, a, 0.63f, 0.85f, 0.44f, 0.56f, 65))
-        if (sideBandLuma < 82f || sideBandDark >= 0.55f) return listOf(0f, 0f, warmDelta, sideBandLuma)
+        if (sideBandLuma < 85f || sideBandDark >= 0.50f) return listOf(0f, 0f, warmDelta, sideBandLuma)
 
         var cTot = 0; var whiteText = 0; var cEdge = 0
         forEachSample(a, 0.39f, 0.61f, 0.44f, 0.56f) { x, y ->
@@ -300,22 +285,18 @@ class SceneRecognizer {
         forEachSample(a, 0.44f, 0.56f, 0.24f, 0.39f) { x, y ->
             val c = px[y * w + x]; val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
             if (r >= 170 && g >= 120 && b <= 110 && (r - b) >= 65) goldCnt++
-            if (b >= 145 && (b - r) >= 15) blueCnt++
-            dTot++
+            if (b >= 145 && (b - r) >= 15) blueCnt++; dTot++
         }
         val goldScore = if (dTot > 0) ((goldCnt.toFloat() / dTot) / 0.16f).coerceIn(0f, 1f) else 0f
         val blueScore = if (dTot > 0) ((blueCnt.toFloat() / dTot) / 0.16f).coerceIn(0f, 1f) else 0f
-        val victory = if (centerShape >= 0.35f && (warmDelta >= 12f || (warmDelta >= 6f && goldScore >= 0.50f))) (centerShape * 0.35f + ((warmDelta - 10f) / 22f).coerceIn(0f, 1f) * 0.40f + goldScore * 0.25f).coerceIn(0f, 1f) else 0f
-        val defeat = if (centerShape >= 0.35f && (warmDelta <= -12f || (warmDelta <= -6f && blueScore >= 0.50f))) (centerShape * 0.35f + ((-warmDelta - 10f) / 22f).coerceIn(0f, 1f) * 0.40f + blueScore * 0.25f).coerceIn(0f, 1f) else 0f
+        val victory = if (centerShape >= 0.40f && (warmDelta >= 14f || (warmDelta >= 8f && goldScore >= 0.55f))) (centerShape * 0.35f + ((warmDelta - 10f) / 22f).coerceIn(0f, 1f) * 0.40f + goldScore * 0.25f).coerceIn(0f, 1f) else 0f
+        val defeat = if (centerShape >= 0.40f && (warmDelta <= -14f || (warmDelta <= -8f && blueScore >= 0.55f))) (centerShape * 0.35f + ((-warmDelta - 10f) / 22f).coerceIn(0f, 1f) * 0.40f + blueScore * 0.25f).coerceIn(0f, 1f) else 0f
         return listOf(victory, defeat, warmDelta, sideBandLuma)
     }
 
     private fun evalLemonYellowRatio(px: IntArray, w: Int, a: Rect, x0: Float, x1: Float, y0: Float, y1: Float): Float {
         var total = 0; var yellow = 0
-        forEachSample(a, x0, x1, y0, y1) { x, y ->
-            val c = px[y * w + x]; val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
-            if (r >= 175 && g >= 165 && b <= 95 && (r - b) >= 80 && abs(r - g) <= 45) yellow++; total++
-        }
+        forEachSample(a, x0, x1, y0, y1) { x, y -> val c = px[y * w + x]; val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF; if (r >= 175 && g >= 165 && b <= 95 && (r - b) >= 80 && abs(r - g) <= 45) yellow++; total++ }
         return if (total == 0) 0f else ((yellow.toFloat() / total) / 0.22f).coerceIn(0f, 1f)
     }
 
