@@ -7,21 +7,27 @@ import kotlinx.coroutines.flow.update
 
 enum class DebugScene(val label: String) {
     LOBBY("ロビー"),
+    BAN_PICK("BAN / PICK"),
+    VS("VS"),
     BATTLE("対戦中"),
+    VICTORY("勝利・リザルト"),
+    DEFEAT("敗北・リザルト"),
     UNCERTAIN("判定保留")
 }
 
 data class FeatureBreakdown(
     val battleScore: Float = 0f,
     val lobbyScore: Float = 0f,
+    val banPickScore: Float = 0f,
+    val vsScore: Float = 0f,
+    val victoryScore: Float = 0f,
+    val defeatScore: Float = 0f,
     val radarScore: Float = 0f,
-    val teamGaugeScore: Float = 0f,
+    val gaugeScore: Float = 0f,
     val timerScore: Float = 0f,
     val boostScore: Float = 0f,
-    val lobbyTopYellowScore: Float = 0f,
-    val lobbyBottomRightYellowScore: Float = 0f,
-    val lobbyBottomMenuScore: Float = 0f,
-    val otherScreenPenalty: Float = 0f
+    val warmDelta: Float = 0f,
+    val detailText: String = "-"
 )
 
 data class RecognitionSnapshot(
@@ -40,12 +46,6 @@ data class RecognitionSnapshot(
 object RecognitionStateHolder {
     private val _state = MutableStateFlow(RecognitionSnapshot())
     val state: StateFlow<RecognitionSnapshot> = _state.asStateFlow()
-
-    fun updateSnapshot(transform: (RecognitionSnapshot) -> RecognitionSnapshot) {
-        _state.update(transform)
-    }
-
-    fun clearHistory() {
-        _state.update { it.copy(recentTransitions = emptyList()) }
-    }
+    fun updateSnapshot(transform: (RecognitionSnapshot) -> RecognitionSnapshot) = _state.update(transform)
+    fun clearHistory() = _state.update { it.copy(recentTransitions = emptyList()) }
 }

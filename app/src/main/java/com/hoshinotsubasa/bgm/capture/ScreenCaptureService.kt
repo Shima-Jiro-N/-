@@ -18,7 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.hoshinotsubasa.bgm.MainActivity
 import com.hoshinotsubasa.bgm.diagnostics.DiagLogger
-import com.hoshinotsubasa.bgm.recognition.LobbyBattleRecognizer
+import com.hoshinotsubasa.bgm.recognition.SceneRecognizer
 
 class ScreenCaptureService : Service() {
     companion object {
@@ -28,7 +28,7 @@ class ScreenCaptureService : Service() {
         private const val ACTION_STOP = "com.hoshinotsubasa.bgm.capture.ACTION_STOP"
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
-        private const val SAMPLE_INTERVAL_MS = 500L
+        private const val SAMPLE_INTERVAL_MS = 333L
         private const val TARGET_LONG_EDGE_PX = 480
 
         fun start(context: Context, resultCode: Int, data: Intent) {
@@ -41,7 +41,7 @@ class ScreenCaptureService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val captureLock = Any()
-    private val recognizer = LobbyBattleRecognizer()
+    private val recognizer = SceneRecognizer()
     private var handlerThread: HandlerThread? = null
     private var captureHandler: Handler? = null
     private var mediaProjection: MediaProjection? = null
@@ -58,7 +58,7 @@ class ScreenCaptureService : Service() {
             DiagLogger.logEvent(applicationContext, "CAP", "MediaProjection.Callback.onStop()")
             mainHandler.post {
                 if (!isReleased) {
-                    CaptureStateHolder.markStoppedBySystem("画面共有が終了されました（画面ロック・停止操作・対象アプリ終了）。")
+                    CaptureStateHolder.markStoppedBySystem("画面共有が終了されました。")
                     releaseResources(); stopSelf()
                 }
             }
@@ -73,9 +73,7 @@ class ScreenCaptureService : Service() {
                 lastLoggedDisplayId = displayId
                 DiagLogger.logEvent(applicationContext, "CAP", "onDisplayChanged id=$displayId")
             }
-            captureHandler?.post {
-                if (!isReleased && mediaProjection != null) reconfigureVirtualDisplayIfNeeded(displayId)
-            }
+            captureHandler?.post { if (!isReleased && mediaProjection != null) reconfigureVirtualDisplayIfNeeded(displayId) }
         }
     }
 
@@ -89,10 +87,8 @@ class ScreenCaptureService : Service() {
         else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
 
-        if (code != Activity.RESULT_OK || data == null) {
-            startAsFg("許可データなし"); CaptureStateHolder.markError("許可データがありません。"); stopSelf(); return START_NOT_STICKY
-        }
-        startAsFg("画面取得・認識テスト中")
+        if (code != Activity.RESULT_OK || data == null) { startAsFg("許可データなし"); CaptureStateHolder.markError("許可データなし"); stopSelf(); return START_NOT_STICKY }
+        startAsFg("画面取得・6場面認識テスト中")
         releaseResources()
         isReleased = false
         lastLoggedDisplayId = Int.MIN_VALUE
@@ -185,8 +181,7 @@ class ScreenCaptureService : Service() {
                     padded.recycle(); cropped
                 }
                 val luma = calcLuma(bitmap)
-                val land = bitmap.width > bitmap.height
-                CaptureStateHolder.updateFrame(bitmap, luma, land)
+                CaptureStateHolder.updateFrame(bitmap, luma, bitmap.width > bitmap.height)
                 recognizer.analyze(applicationContext, bitmap, luma)
             } catch (e: Exception) {
                 DiagLogger.saveException(applicationContext, "CAP_IMAGE", e)
@@ -203,11 +198,7 @@ class ScreenCaptureService : Service() {
         var sum = 0.0; var cnt = 0; var y = 0
         while (y < b.height) {
             var x = 0
-            while (x < b.width) {
-                val c = b.getPixel(x, y)
-                sum += 0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)
-                cnt++; x += sx
-            }
+            while (x < b.width) { val c = b.getPixel(x, y); sum += 0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF); cnt++; x += sx }
             y += sy
         }
         return if (cnt > 0) (sum / cnt).toFloat() else 0f
