@@ -1,11 +1,13 @@
 package com.hoshinotsubasa.bgm.data
 
 enum class GameScene(val displayName: String, val description: String, val defaultRepeat: RepeatMode) {
-    LOBBY("ロビー", "メイン・編成画面", RepeatMode.LOOP),
-    MATCHING("マッチング中", "対戦検索中", RepeatMode.LOOP),
+    LOBBY("ロビー", "メイン・編成・マッチング待機画面", RepeatMode.LOOP),
+    CUSTOM_ROOM("カスタムルーム", "カスタム部屋の待機画面", RepeatMode.LOOP),
+    MATCHING("マッチング中", "対戦相手を検索中", RepeatMode.LOOP),
     MATCH_SUCCESS("マッチング成功", "参戦確認ポップアップ", RepeatMode.LOOP),
     BAN_PICK("BAN / PICK", "キャラBAN・選択画面", RepeatMode.LOOP),
-    VS("VS", "VS・ロード画面", RepeatMode.LOOP),
+    VS("VS", "VS画面", RepeatMode.LOOP),
+    LOADING_ID("ロード中・ID", "IDカード表示ロード画面", RepeatMode.LOOP),
     BATTLE_START("対戦開始", "STANDBY・カウントダウン", RepeatMode.LOOP),
     BATTLE("対戦中", "戦闘プレイ中", RepeatMode.LOOP),
     VICTORY("勝利・リザルト", "勝利表示〜リザルト", RepeatMode.ONCE),

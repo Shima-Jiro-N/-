@@ -7,8 +7,13 @@ import kotlinx.coroutines.flow.update
 
 enum class DebugScene(val label: String) {
     LOBBY("ロビー"),
+    CUSTOM_ROOM("カスタムルーム"),
+    MATCHING("マッチング中"),
+    MATCH_SUCCESS("マッチング成功"),
     BAN_PICK("BAN / PICK"),
     VS("VS"),
+    LOADING_ID("ロード中・ID"),
+    BATTLE_START("対戦開始"),
     BATTLE("対戦中"),
     VICTORY("勝利・リザルト"),
     DEFEAT("敗北・リザルト"),
@@ -16,17 +21,17 @@ enum class DebugScene(val label: String) {
 }
 
 data class FeatureBreakdown(
-    val battleScore: Float = 0f,
     val lobbyScore: Float = 0f,
+    val customRoomScore: Float = 0f,
+    val matchingScore: Float = 0f,
+    val matchSuccessScore: Float = 0f,
     val banPickScore: Float = 0f,
     val vsScore: Float = 0f,
+    val loadingIdScore: Float = 0f,
+    val battleStartScore: Float = 0f,
+    val battleScore: Float = 0f,
     val victoryScore: Float = 0f,
     val defeatScore: Float = 0f,
-    val radarScore: Float = 0f,
-    val gaugeScore: Float = 0f,
-    val timerScore: Float = 0f,
-    val boostScore: Float = 0f,
-    val warmDelta: Float = 0f,
     val detailText: String = "-"
 )
 
