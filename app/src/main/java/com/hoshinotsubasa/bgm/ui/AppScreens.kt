@@ -55,7 +55,7 @@ fun AppRootScreen(
             Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).padding(top = 24.dp)) {
                     Text("星の翼 BGM自動切替", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("Stage B：2場面認識テスト版（ロビー／対戦中）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text("Stage D-1：6場面認識テスト版", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
         },
@@ -139,7 +139,7 @@ private fun HomeScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("画面取得・認識テスト", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("画面取得・6場面テスト", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(captureState.status.label, style = MaterialTheme.typography.labelLarge)
                 }
                 if (captureState.lastError != null) Text("エラー: ${captureState.lastError}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

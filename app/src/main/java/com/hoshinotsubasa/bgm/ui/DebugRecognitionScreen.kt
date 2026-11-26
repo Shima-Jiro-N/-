@@ -23,10 +23,7 @@ import com.hoshinotsubasa.bgm.recognition.RecognitionSnapshot
 import com.hoshinotsubasa.bgm.recognition.RecognitionStateHolder
 
 @Composable
-fun DebugRecognitionScreen(
-    snapshot: RecognitionSnapshot,
-    captureState: CaptureUiState
-) {
+fun DebugRecognitionScreen(snapshot: RecognitionSnapshot, captureState: CaptureUiState) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     val bd = snapshot.breakdown
@@ -36,17 +33,10 @@ fun DebugRecognitionScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-        ) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("現在の認識結果（自動切替はまだOFF）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    text = snapshot.stabilizedScene.label,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(snapshot.stabilizedScene.label, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 RecogRow("生判定 / 連続", "${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
                 RecogRow("確信度", "${(snapshot.confidence * 100).toInt()}%")
                 Text("判定理由: ${snapshot.reason}", style = MaterialTheme.typography.bodySmall)
@@ -55,45 +45,30 @@ fun DebugRecognitionScreen(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("UIパーツ別スコア内訳", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("6場面スコア内訳", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 HorizontalDivider()
-                RecogRow("対戦中 総合スコア", "${pct(bd.battleScore)}%")
-                Text(
-                    "レーダー=${pct(bd.radarScore)}% / 左上ゲージ=${pct(bd.teamGaugeScore)}% / タイマー=${pct(bd.timerScore)}% / Boost=${pct(bd.boostScore)}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                RecogRow("ロビー / BAN・PICK", "${pct(bd.lobbyScore)}% / ${pct(bd.banPickScore)}%")
+                RecogRow("VS / 対戦中", "${pct(bd.vsScore)}% / ${pct(bd.battleScore)}%")
+                RecogRow("勝利 / 敗北", "${pct(bd.victoryScore)}% / ${pct(bd.defeatScore)}%")
                 HorizontalDivider()
-                RecogRow("ロビー 総合スコア", "${pct(bd.lobbyScore)}%")
-                Text(
-                    "上部黄=${pct(bd.lobbyTopYellowScore)}% / 右下黄=${pct(bd.lobbyBottomRightYellowScore)}% / メニュー=${pct(bd.lobbyBottomMenuScore)}% / 別画面抑止=${pct(bd.otherScreenPenalty)}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider()
-                Text("描画範囲: ${snapshot.activeBoundsText} (明るさ=${"%.1f".format(snapshot.avgLuma)})", style = MaterialTheme.typography.bodySmall)
+                Text("詳細: ${bd.detailText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("領域: ${snapshot.activeBoundsText} (明るさ=${"%.1f".format(snapshot.avgLuma)})", style = MaterialTheme.typography.bodySmall)
             }
         }
 
         if (preview != null) {
-            Image(
-                bitmap = preview.asImageBitmap(),
-                contentDescription = "最新取得画像",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().height(130.dp).background(Color.Black)
-            )
+            Image(bitmap = preview.asImageBitmap(), contentDescription = "最新取得画像", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(120.dp).background(Color.Black))
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = {
                     val text = buildString {
-                        appendLine("=== 2場面認識テスト結果 ===")
+                        appendLine("=== 6場面認識テスト結果 (Stage D1) ===")
                         appendLine("確定=${snapshot.stabilizedScene.label} 生=${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
                         appendLine("確信度=${(snapshot.confidence * 100).toInt()}% 理由=${snapshot.reason}")
-                        appendLine("対戦=${pct(bd.battleScore)}% [radar=${pct(bd.radarScore)} gauge=${pct(bd.teamGaugeScore)} timer=${pct(bd.timerScore)} boost=${pct(bd.boostScore)}]")
-                        appendLine("ロビー=${pct(bd.lobbyScore)}% [top=${pct(bd.lobbyTopYellowScore)} br=${pct(bd.lobbyBottomRightYellowScore)} menu=${pct(bd.lobbyBottomMenuScore)} other=${pct(bd.otherScreenPenalty)}]")
-                        appendLine("領域=${snapshot.activeBoundsText} luma=${"%.1f".format(snapshot.avgLuma)}")
+                        appendLine("ロビー=${pct(bd.lobbyScore)}% BP=${pct(bd.banPickScore)}% VS=${pct(bd.vsScore)}% 対戦=${pct(bd.battleScore)}% 勝=${pct(bd.victoryScore)}% 敗=${pct(bd.defeatScore)}%")
+                        appendLine("詳細=${bd.detailText}")
                         appendLine("--- 切り替わり履歴 ---")
                         if (snapshot.recentTransitions.isEmpty()) appendLine("なし") else snapshot.recentTransitions.forEach { appendLine(it) }
                     }
@@ -109,14 +84,9 @@ fun DebugRecognitionScreen(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("切り替わり履歴（直近30件）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                if (snapshot.recentTransitions.isEmpty()) {
-                    Text("まだ切り替わりはありません（ゲーム中にロビーと対戦中を行き来すると記録されます）", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    snapshot.recentTransitions.reversed().forEach { line ->
-                        Text(line, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+                Text("切り替わり履歴（直近40件）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (snapshot.recentTransitions.isEmpty()) Text("まだ切り替わりはありません", style = MaterialTheme.typography.bodySmall)
+                else snapshot.recentTransitions.reversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
