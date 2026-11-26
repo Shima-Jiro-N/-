@@ -3,8 +3,7 @@ package com.hoshinotsubasa.bgm.capture
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.PixelFormat
+import android.graphics.*
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -28,7 +27,7 @@ class ScreenCaptureService : Service() {
         private const val ACTION_STOP = "com.hoshinotsubasa.bgm.capture.ACTION_STOP"
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
-        private const val SAMPLE_INTERVAL_MS = 333L
+        private const val SAMPLE_INTERVAL_MS = 500L
         private const val TARGET_LONG_EDGE_PX = 480
 
         fun start(context: Context, resultCode: Int, data: Intent) {
@@ -47,9 +46,13 @@ class ScreenCaptureService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var reusableBitmap: Bitmap? = null
+    private var reusablePaddedBitmap: Bitmap? = null
     private var currentW = 0
     private var currentH = 0
     private var lastProcessedMs = 0L
+    private var lastMemLogMs = 0L
+    private var frameCounter = 0
     private var lastLoggedDisplayId = Int.MIN_VALUE
     @Volatile private var isReleased = false
 
@@ -66,8 +69,8 @@ class ScreenCaptureService : Service() {
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = DiagLogger.logEvent(applicationContext, "CAP", "onDisplayAdded id=$displayId")
-        override fun onDisplayRemoved(displayId: Int) = DiagLogger.logEvent(applicationContext, "CAP", "onDisplayRemoved id=$displayId")
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
             if (lastLoggedDisplayId != displayId) {
                 lastLoggedDisplayId = displayId
@@ -88,10 +91,12 @@ class ScreenCaptureService : Service() {
         else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA)
 
         if (code != Activity.RESULT_OK || data == null) { startAsFg("許可データなし"); CaptureStateHolder.markError("許可データなし"); stopSelf(); return START_NOT_STICKY }
-        startAsFg("画面取得・6場面認識テスト中")
+        startAsFg("画面取得・軽量認識テスト中")
         releaseResources()
         isReleased = false
         lastLoggedDisplayId = Int.MIN_VALUE
+        frameCounter = 0
+        lastMemLogMs = 0L
         recognizer.reset()
 
         try {
@@ -172,17 +177,32 @@ class ScreenCaptureService : Service() {
                 val w = image.width; val h = image.height
                 val plane = image.planes[0]
                 val rowPad = plane.rowStride - plane.pixelStride * w
-                val bitmap = if (rowPad <= 0) {
-                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(plane.buffer) }
+
+                val outBmp = ensureReusableBitmap(w, h)
+                if (rowPad <= 0) {
+                    outBmp.copyPixelsFromBuffer(plane.buffer)
                 } else {
-                    val padded = Bitmap.createBitmap(w + rowPad / plane.pixelStride, h, Bitmap.Config.ARGB_8888)
-                    padded.copyPixelsFromBuffer(plane.buffer)
-                    val cropped = Bitmap.createBitmap(padded, 0, 0, w, h)
-                    padded.recycle(); cropped
+                    val padW = w + rowPad / plane.pixelStride
+                    val padBmp = ensureReusablePaddedBitmap(padW, h)
+                    padBmp.copyPixelsFromBuffer(plane.buffer)
+                    Canvas(outBmp).drawBitmap(padBmp, Rect(0, 0, w, h), Rect(0, 0, w, h), null)
                 }
-                val luma = calcLuma(bitmap)
-                CaptureStateHolder.updateFrame(bitmap, luma, bitmap.width > bitmap.height)
-                recognizer.analyze(applicationContext, bitmap, luma)
+
+                val luma = calcLuma(outBmp)
+                val land = w > h
+                recognizer.analyze(applicationContext, outBmp, luma)
+
+                // プレビュー用のコピー生成は10回(約5秒)に1回だけに抑制してメモリ・GC負荷を激減させる
+                if (frameCounter++ % 10 == 0) {
+                    val previewCopy = outBmp.copy(Bitmap.Config.ARGB_8888, false)
+                    CaptureStateHolder.updateFrame(previewCopy, luma, land)
+                }
+                if (now - lastMemLogMs >= 30_000L) {
+                    lastMemLogMs = now
+                    val mi = ActivityManager.MemoryInfo()
+                    getSystemService(ActivityManager::class.java).getMemoryInfo(mi)
+                    DiagLogger.logEvent(applicationContext, "MEM", "avail=${mi.availMem / (1024 * 1024)}MB low=${mi.lowMemory}")
+                }
             } catch (e: Exception) {
                 DiagLogger.saveException(applicationContext, "CAP_IMAGE", e)
                 CaptureStateHolder.markError("画像処理エラー: ${e.javaClass.simpleName}: ${e.message}")
@@ -191,6 +211,20 @@ class ScreenCaptureService : Service() {
                 image.close()
             }
         }
+    }
+
+    private fun ensureReusableBitmap(w: Int, h: Int): Bitmap {
+        val cur = reusableBitmap
+        if (cur != null && cur.width == w && cur.height == h && !cur.isRecycled) return cur
+        cur?.recycle()
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { reusableBitmap = it }
+    }
+
+    private fun ensureReusablePaddedBitmap(w: Int, h: Int): Bitmap {
+        val cur = reusablePaddedBitmap
+        if (cur != null && cur.width == w && cur.height == h && !cur.isRecycled) return cur
+        cur?.recycle()
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { reusablePaddedBitmap = it }
     }
 
     private fun calcLuma(b: Bitmap): Float {
@@ -228,6 +262,10 @@ class ScreenCaptureService : Service() {
             virtualDisplay = null
             try { imageReader?.close() } catch (_: Exception) {}
             imageReader = null
+            try { reusableBitmap?.recycle() } catch (_: Exception) {}
+            reusableBitmap = null
+            try { reusablePaddedBitmap?.recycle() } catch (_: Exception) {}
+            reusablePaddedBitmap = null
         }
         try { mediaProjection?.unregisterCallback(projectionCallback); mediaProjection?.stop() } catch (_: Exception) {}
         mediaProjection = null
