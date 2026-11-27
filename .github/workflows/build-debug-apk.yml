@@ -1,0 +1,67 @@
+name: Build Debug APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK 37 is available
+        run: |
+          set +o pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+          if [ ! -e "$ANDROID_HOME/platforms/android-37" ] && [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            yes | "$SDKMANAGER" "platforms;android-37" || yes | "$SDKMANAGER" "platforms;android-37.0"
+            if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+              ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+            fi
+          fi
+
+      - name: Set up Gradle 9.5.0
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.5.0'
+          cache-provider: basic
+
+      - name: Read app version and verify screen title
+        id: meta
+        run: |
+          VER=$(grep 'versionName' app/build.gradle.kts | head -n1 | sed -E 's/.*"(.*)".*/\1/')
+          TAG="${VER:-debug}-run${{ github.run_number }}"
+          echo "apk_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "### ビルド対象バージョン: $TAG" >> "$GITHUB_STEP_SUMMARY"
+          grep -n "Stage " app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare uniquely named APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/hoshino-bgm-${{ steps.meta.outputs.apk_tag }}.apk"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: hoshino-bgm-${{ steps.meta.outputs.apk_tag }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
