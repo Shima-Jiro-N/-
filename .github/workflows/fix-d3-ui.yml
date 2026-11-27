@@ -1,0 +1,281 @@
+name: Fix D3 UI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Force update SceneSettingsScreen and DebugRecognitionScreen to D3
+        run: |
+          set -euo pipefail
+
+          cat <<'__FD3__' > app/src/main/java/com/hoshinotsubasa/bgm/ui/SceneSettingsScreen.kt
+          package com.hoshinotsubasa.bgm.ui
+
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import com.hoshinotsubasa.bgm.data.*
+
+          @Composable
+          fun SceneSettingsScreen(
+              settings: BgmAppSettings,
+              onUpdateSettings: (BgmAppSettings) -> Unit,
+              onTestPlayScene: (GameScene) -> Unit,
+              onStopPlayback: () -> Unit
+          ) {
+              var editingScene by remember { mutableStateOf<GameScene?>(null) }
+
+              Column(
+                  modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("全体設定・同時再生モード", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                          HorizontalDivider()
+                          Text("全体音量: ${(settings.masterVolume * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                          Slider(value = settings.masterVolume, onValueChange = { onUpdateSettings(settings.copy(masterVolume = it)) }, valueRange = 0f..1f)
+                          Text("ゲーム音声との同時再生方式", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                          AudioFocusMode.entries.forEach { mode ->
+                              FilterChip(selected = settings.audioFocusMode == mode, onClick = { onUpdateSettings(settings.copy(audioFocusMode = mode)) }, label = { Text(mode.label) })
+                          }
+                          Text(settings.audioFocusMode.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          HorizontalDivider()
+                          Text("動作設定（再生／停止／維持）について", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                          Text("・再生：この場面になったら選んだBGMを流します\n・停止：この場面になったらBGMを止めて無音にします\n・維持：曲を変えず、前の場面のBGMをそのまま流し続けます", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                              Column(modifier = Modifier.weight(1f)) {
+                                  Text("自動切替（次のStage Eで有効化）", style = MaterialTheme.typography.bodyMedium)
+                                  Text("今は下の「テスト再生」で音出しをお試しください", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                              Switch(checked = settings.autoSwitchEnabled, onCheckedChange = { onUpdateSettings(settings.copy(autoSwitchEnabled = it)) })
+                          }
+                      }
+                  }
+
+                  GameScene.entries.forEach { scene ->
+                      val cfg = settings.configFor(scene)
+                      val mirrored = scene == GameScene.VS && cfg.useBattleBgm
+                      val names = cfg.trackIds.mapNotNull { id -> settings.tracks.firstOrNull { it.id == id }?.title }
+                      Card(modifier = Modifier.fillMaxWidth()) {
+                          Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Text(scene.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                              Text(scene.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              HorizontalDivider()
+                              if (scene == GameScene.VS) {
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                      Text("対戦中と同じBGMを使う", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                      Switch(checked = cfg.useBattleBgm, onCheckedChange = { putScene(settings, scene, cfg.copy(useBattleBgm = it), onUpdateSettings) })
+                                  }
+                              }
+                              if (scene == GameScene.CUSTOM_ROOM) {
+                                  OutlinedButton(
+                                      onClick = {
+                                          val lobby = settings.configFor(GameScene.LOBBY)
+                                          putScene(settings, GameScene.CUSTOM_ROOM, lobby.copy(scene = GameScene.CUSTOM_ROOM), onUpdateSettings)
+                                      },
+                                      modifier = Modifier.fillMaxWidth()
+                                  ) { Text("ロビーと同じ設定をコピーする") }
+                              }
+                              if (!mirrored) {
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                      SceneBehavior.entries.forEach { b ->
+                                          FilterChip(selected = cfg.behavior == b, onClick = { putScene(settings, scene, cfg.copy(behavior = b), onUpdateSettings) }, label = { Text(b.label) })
+                                      }
+                                  }
+                                  Text(cfg.behavior.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                  if (cfg.behavior == SceneBehavior.PLAY) {
+                                      Text(if (names.isEmpty()) "割り当て曲: なし" else "曲 (${names.size}): " + names.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                                      OutlinedButton(onClick = { editingScene = scene }, modifier = Modifier.fillMaxWidth()) { Text("この場面の曲を選ぶ") }
+                                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                          PlaybackMode.entries.forEach { m ->
+                                              FilterChip(selected = cfg.playbackMode == m, onClick = { putScene(settings, scene, cfg.copy(playbackMode = m), onUpdateSettings) }, label = { Text(m.label) })
+                                          }
+                                      }
+                                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                          RepeatMode.entries.forEach { r ->
+                                              FilterChip(selected = cfg.repeatMode == r, onClick = { putScene(settings, scene, cfg.copy(repeatMode = r), onUpdateSettings) }, label = { Text(r.label) })
+                                          }
+                                      }
+                                      Text("場面音量: ${(cfg.volume * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                                      Slider(value = cfg.volume, onValueChange = { putScene(settings, scene, cfg.copy(volume = it), onUpdateSettings) }, valueRange = 0f..1f)
+                                  }
+                              } else {
+                                  Text("「対戦中」の設定を使い、VSから対戦中へ移っても曲を継続します。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                              }
+                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                  Button(onClick = { onTestPlayScene(scene) }, modifier = Modifier.weight(1f)) { Text("テスト再生") }
+                                  OutlinedButton(onClick = onStopPlayback) { Text("停止") }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              editingScene?.let { target ->
+                  var picked by remember(target) { mutableStateOf(settings.configFor(target).trackIds.toSet()) }
+                  AlertDialog(
+                      onDismissRequest = { editingScene = null },
+                      title = { Text("${target.displayName} の曲を選択") },
+                      text = {
+                          if (settings.tracks.isEmpty()) Text("先に「BGM」タブから曲を追加してください。")
+                          else Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                              settings.tracks.forEach { tr ->
+                                  Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                      Checkbox(checked = tr.id in picked, onCheckedChange = { on -> picked = if (on) picked + tr.id else picked - tr.id })
+                                      Text(tr.title, style = MaterialTheme.typography.bodyMedium)
+                                  }
+                              }
+                          }
+                      },
+                      confirmButton = {
+                          TextButton(onClick = {
+                              val ordered = settings.tracks.map { it.id }.filter { it in picked }
+                              putScene(settings, target, settings.configFor(target).copy(trackIds = ordered), onUpdateSettings)
+                              editingScene = null
+                          }) { Text("決定") }
+                      },
+                      dismissButton = { TextButton(onClick = { editingScene = null }) { Text("閉じる") } }
+                  )
+              }
+          }
+
+          private fun putScene(s: BgmAppSettings, sc: GameScene, cfg: SceneBgmConfig, cb: (BgmAppSettings) -> Unit) {
+              val map = s.scenes.toMutableMap(); map[sc] = cfg; cb(s.copy(scenes = map))
+          }
+          __FD3__
+
+          cat <<'__FD3__' > app/src/main/java/com/hoshinotsubasa/bgm/ui/DebugRecognitionScreen.kt
+          package com.hoshinotsubasa.bgm.ui
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import com.hoshinotsubasa.bgm.capture.CaptureUiState
+          import com.hoshinotsubasa.bgm.recognition.RecognitionSnapshot
+          import com.hoshinotsubasa.bgm.recognition.RecognitionStateHolder
+
+          @Composable
+          fun DebugRecognitionScreen(snapshot: RecognitionSnapshot, captureState: CaptureUiState) {
+              val context = LocalContext.current
+              var copied by remember { mutableStateOf(false) }
+              val bd = snapshot.breakdown
+              val preview = captureState.landscapeBitmap ?: captureState.latestBitmap
+
+              Column(
+                  modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Text("現在の認識結果（自動切替はまだOFF）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                          Text(snapshot.stabilizedScene.label, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                          RecogRow("生判定 / 連続", "${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
+                          RecogRow("確信度", "${(snapshot.confidence * 100).toInt()}%")
+                          Text("判定理由: ${snapshot.reason}", style = MaterialTheme.typography.bodySmall)
+                      }
+                  }
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                          Text("認識スコア内訳", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                          HorizontalDivider()
+                          RecogRow("ロビー / カスタム", "${pct(bd.lobbyScore)}% / ${pct(bd.customRoomScore)}%")
+                          RecogRow("BAN・PICK / VS", "${pct(bd.banPickScore)}% / ${pct(bd.vsScore)}%")
+                          RecogRow("ロード無音 / 対戦中", "${pct(bd.loadingSilentScore)}% / ${pct(bd.battleScore)}%")
+                          RecogRow("勝利 / 敗北", "${pct(bd.victoryScore)}% / ${pct(bd.defeatScore)}%")
+                          HorizontalDivider()
+                          Text("詳細: ${bd.detailText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          Text("領域: ${snapshot.activeBoundsText} (明るさ=${"%.1f".format(snapshot.avgLuma)})", style = MaterialTheme.typography.bodySmall)
+                      }
+                  }
+
+                  if (preview != null) {
+                      Image(bitmap = preview.asImageBitmap(), contentDescription = "最新取得画像", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(110.dp).background(Color.Black))
+                  }
+
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Button(
+                          onClick = {
+                              val text = buildString {
+                                  appendLine("=== 認識テスト結果 (Stage D3) ===")
+                                  appendLine("確定=${snapshot.stabilizedScene.label} 生=${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
+                                  appendLine("確信度=${(snapshot.confidence * 100).toInt()}% 理由=${snapshot.reason}")
+                                  appendLine("ロビー=${pct(bd.lobbyScore)} カスタム=${pct(bd.customRoomScore)} BP=${pct(bd.banPickScore)} VS=${pct(bd.vsScore)} ロード無音=${pct(bd.loadingSilentScore)} 対戦=${pct(bd.battleScore)} 勝=${pct(bd.victoryScore)} 敗=${pct(bd.defeatScore)}")
+                                  appendLine("詳細=${bd.detailText}")
+                                  appendLine("--- 切り替わり履歴 ---")
+                                  if (snapshot.recentTransitions.isEmpty()) appendLine("なし") else snapshot.recentTransitions.forEach { appendLine(it) }
+                              }
+                              val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                              cm.setPrimaryClip(ClipData.newPlainText("認識ログ", text))
+                              copied = true
+                          },
+                          modifier = Modifier.weight(1f)
+                      ) { Text("認識結果をコピー") }
+                      OutlinedButton(onClick = { RecognitionStateHolder.clearHistory() }) { Text("履歴消去") }
+                  }
+                  if (copied) Text("コピーしました！", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+
+                  Card(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                          Text("切り替わり履歴（直近40件）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                          if (snapshot.recentTransitions.isEmpty()) Text("まだ切り替わりはありません", style = MaterialTheme.typography.bodySmall)
+                          else snapshot.recentTransitions.reversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun RecogRow(label: String, value: String) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                  Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+              }
+          }
+
+          private fun pct(v: Float): Int = (v * 100).toInt().coerceIn(0, 100)
+          __FD3__
+
+          if grep -q "matchingScore" app/src/main/java/com/hoshinotsubasa/bgm/ui/DebugRecognitionScreen.kt; then
+            echo "::error::古いコードが残っています"
+            exit 1
+          fi
+
+          sed -i 's/Stage D-2：全場面認識・設定案内版/Stage D-3：7場面整理・精度改善版/' app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt || true
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/SceneSettingsScreen.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/DebugRecognitionScreen.kt \
+            app/src/main/java/com/hoshinotsubasa/bgm/ui/AppScreens.kt
+          if ! git diff --cached --quiet; then git commit -m "Fix D3 UI files"; git push; fi
