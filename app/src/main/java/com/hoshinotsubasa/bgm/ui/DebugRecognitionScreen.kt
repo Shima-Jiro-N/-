@@ -35,7 +35,7 @@ fun DebugRecognitionScreen(snapshot: RecognitionSnapshot, captureState: CaptureU
     ) {
         Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("現在の認識結果（全場面テスト／自動切替はまだOFF）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("現在の認識結果（自動切替はまだOFF）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(snapshot.stabilizedScene.label, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 RecogRow("生判定 / 連続", "${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
                 RecogRow("確信度", "${(snapshot.confidence * 100).toInt()}%")
@@ -45,13 +45,12 @@ fun DebugRecognitionScreen(snapshot: RecognitionSnapshot, captureState: CaptureU
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("全場面スコア内訳", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("認識スコア内訳", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 HorizontalDivider()
                 RecogRow("ロビー / カスタム", "${pct(bd.lobbyScore)}% / ${pct(bd.customRoomScore)}%")
-                RecogRow("マッチ中 / 成功", "${pct(bd.matchingScore)}% / ${pct(bd.matchSuccessScore)}%")
                 RecogRow("BAN・PICK / VS", "${pct(bd.banPickScore)}% / ${pct(bd.vsScore)}%")
-                RecogRow("ロードID / 開始", "${pct(bd.loadingIdScore)}% / ${pct(bd.battleStartScore)}%")
-                RecogRow("対戦中 / 勝利 / 敗北", "${pct(bd.battleScore)}% / ${pct(bd.victoryScore)}% / ${pct(bd.defeatScore)}%")
+                RecogRow("ロード無音 / 対戦中", "${pct(bd.loadingSilentScore)}% / ${pct(bd.battleScore)}%")
+                RecogRow("勝利 / 敗北", "${pct(bd.victoryScore)}% / ${pct(bd.defeatScore)}%")
                 HorizontalDivider()
                 Text("詳細: ${bd.detailText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("領域: ${snapshot.activeBoundsText} (明るさ=${"%.1f".format(snapshot.avgLuma)})", style = MaterialTheme.typography.bodySmall)
@@ -66,10 +65,10 @@ fun DebugRecognitionScreen(snapshot: RecognitionSnapshot, captureState: CaptureU
             Button(
                 onClick = {
                     val text = buildString {
-                        appendLine("=== 全場面認識テスト結果 (Stage D2) ===")
+                        appendLine("=== 認識テスト結果 (Stage D3) ===")
                         appendLine("確定=${snapshot.stabilizedScene.label} 生=${snapshot.rawScene.label} (${snapshot.consecutiveCount}/${snapshot.requiredCount})")
                         appendLine("確信度=${(snapshot.confidence * 100).toInt()}% 理由=${snapshot.reason}")
-                        appendLine("ロビー=${pct(bd.lobbyScore)} カスタム=${pct(bd.customRoomScore)} マッチ中=${pct(bd.matchingScore)} 成功=${pct(bd.matchSuccessScore)} BP=${pct(bd.banPickScore)} VS=${pct(bd.vsScore)} ID=${pct(bd.loadingIdScore)} 開始=${pct(bd.battleStartScore)} 対戦=${pct(bd.battleScore)} 勝=${pct(bd.victoryScore)} 敗=${pct(bd.defeatScore)}")
+                        appendLine("ロビー=${pct(bd.lobbyScore)} カスタム=${pct(bd.customRoomScore)} BP=${pct(bd.banPickScore)} VS=${pct(bd.vsScore)} ロード無音=${pct(bd.loadingSilentScore)} 対戦=${pct(bd.battleScore)} 勝=${pct(bd.victoryScore)} 敗=${pct(bd.defeatScore)}")
                         appendLine("詳細=${bd.detailText}")
                         appendLine("--- 切り替わり履歴 ---")
                         if (snapshot.recentTransitions.isEmpty()) appendLine("なし") else snapshot.recentTransitions.forEach { appendLine(it) }

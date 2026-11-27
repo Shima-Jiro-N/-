@@ -35,10 +35,13 @@ fun SceneSettingsScreen(
                     FilterChip(selected = settings.audioFocusMode == mode, onClick = { onUpdateSettings(settings.copy(audioFocusMode = mode)) }, label = { Text(mode.label) })
                 }
                 Text(settings.audioFocusMode.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider()
+                Text("動作設定（再生／停止／維持）について", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text("・再生：この場面になったら選んだBGMを流します\n・停止：この場面になったらBGMを止めて無音にします\n・維持：曲を変えず、前の場面のBGMをそのまま流し続けます", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("自動切替（第3段階で有効化）", style = MaterialTheme.typography.bodyMedium)
-                        Text("今は下の「テスト再生」で同時再生をお試しください", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("自動切替（次のStage Eで有効化）", style = MaterialTheme.typography.bodyMedium)
+                        Text("今は下の「テスト再生」で音出しをお試しください", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = settings.autoSwitchEnabled, onCheckedChange = { onUpdateSettings(settings.copy(autoSwitchEnabled = it)) })
                 }
@@ -60,12 +63,22 @@ fun SceneSettingsScreen(
                             Switch(checked = cfg.useBattleBgm, onCheckedChange = { putScene(settings, scene, cfg.copy(useBattleBgm = it), onUpdateSettings) })
                         }
                     }
+                    if (scene == GameScene.CUSTOM_ROOM) {
+                        OutlinedButton(
+                            onClick = {
+                                val lobby = settings.configFor(GameScene.LOBBY)
+                                putScene(settings, GameScene.CUSTOM_ROOM, lobby.copy(scene = GameScene.CUSTOM_ROOM), onUpdateSettings)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("ロビーと同じ設定をコピーする") }
+                    }
                     if (!mirrored) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SceneBehavior.entries.forEach { b ->
                                 FilterChip(selected = cfg.behavior == b, onClick = { putScene(settings, scene, cfg.copy(behavior = b), onUpdateSettings) }, label = { Text(b.label) })
                             }
                         }
+                        Text(cfg.behavior.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         if (cfg.behavior == SceneBehavior.PLAY) {
                             Text(if (names.isEmpty()) "割り当て曲: なし" else "曲 (${names.size}): " + names.joinToString(", "), style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = { editingScene = scene }, modifier = Modifier.fillMaxWidth()) { Text("この場面の曲を選ぶ") }
