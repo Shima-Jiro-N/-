@@ -39,7 +39,7 @@ data class SceneBgmConfig(
 data class BgmAppSettings(
     val masterVolume: Float = 1.0f,
     val audioFocusMode: AudioFocusMode = AudioFocusMode.MIX_WITH_GAME,
-    val autoSwitchEnabled: Boolean = false,
+    val autoSwitchEnabled: Boolean = true,
     val tracks: List<BgmTrack> = emptyList(),
     val scenes: Map<GameScene, SceneBgmConfig> = emptyMap()
 ) {
